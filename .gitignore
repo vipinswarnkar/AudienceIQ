@@ -1,0 +1,28 @@
+# Environment variables
+.env
+.env.*
+
+# Allow example configuration
+!.env.example
+
+# Virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Testing cache
+.pytest_cache/
+
+# Local databases and data
+backend/data/
+*.db
+
+# Frontend
+node_modules/
+dist/
+
+# IDE
+.vscode/

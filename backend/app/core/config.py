@@ -1,0 +1,43 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+
+    # Application
+    app_name: str = "AudienceIQ"
+    app_version: str = "0.1.0"
+    app_env: str = "development"
+
+    # LLM
+    llm_provider: str = "qwen"
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+
+    # YouTube
+    youtube_api_key: str = ""
+
+    # Database
+    database_url: str = "sqlite:///./data/audienceiq.db"
+    chroma_path: str = "./data/chroma"
+
+    # Embeddings
+    embedding_model: str = (
+        "sentence-transformers/"
+        "paraphrase-multilingual-MiniLM-L12-v2"
+    )
+
+    # Analysis limits
+    max_own_videos: int = 5
+    max_competitors: int = 3
+    max_competitor_videos: int = 3
+    max_comments_per_video: int = 50
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore"
+    )
+
+
+settings = Settings()
