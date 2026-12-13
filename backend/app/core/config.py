@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     max_competitors: int = 3
     max_competitor_videos: int = 3
     max_comments_per_video: int = 50
+    max_competitor_search_keywords: int = 3
+    competitor_results_per_keyword: int = 5
+    min_competitor_similarity: float = 0.35
+    embedding_device: str = "cpu"
+    comment_preprocessing_enabled: bool = True
+    flag_promotional_spam: bool = True
+    exclude_emoji_only_from_embeddings: bool = True
+    max_comment_text_length: int = 10000
 
     model_config = SettingsConfigDict(
         env_file=".env",
