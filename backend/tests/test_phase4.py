@@ -244,8 +244,22 @@ def test_combined_comment_deduplication(monkeypatch):
             1,
         ),
     )
+    monkeypatch.setattr(
+        audience_service,
+        "index_comments",
+        lambda comments, dataset_id: {
+            "dataset_id": dataset_id,
+            "indexed_comments": 0,
+            "skipped_comments": len(comments),
+        },
+    )
 
-    result = audience_service.run_audience_analysis("@own")
+    result = audience_service.run_audience_analysis(
+        "@own",
+        dataset_id="dataset_test",
+    )
     assert result["statistics"]["total_comments"] == 2
     assert result["statistics"]["own_comments"] == 1
     assert result["statistics"]["competitor_comments"] == 1
+    assert result["dataset_id"] == "dataset_test"
+    assert result["indexing_statistics"]["dataset_id"] == "dataset_test"

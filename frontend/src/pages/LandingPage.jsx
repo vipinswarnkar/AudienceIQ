@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Code2, Layers, ScanSearch, Workflow, BrainCircuit,
@@ -11,10 +12,22 @@ import StarBorder from '../components/reactbits/StarBorder.jsx'
 import VariableProximity from '../components/reactbits/VariableProximity.jsx'
 
 const cards = [
-  { number: '01', icon: ScanSearch, title: 'Problem Statement', subtitle: 'The challenge behind content creation.', detail: 'Content creators struggle to understand audience expectations hidden across thousands of comments. Manual research is fragmented, and decisions often rely on assumptions rather than real demand.' },
-  { number: '02', icon: Layers, title: 'Project Description', subtitle: 'Intelligence built for creators.', detail: 'AudienceIQ analyzes YouTube channels, competitor activity and audience conversations to transform unstructured feedback into meaningful content intelligence.' },
-  { number: '03', icon: Workflow, title: 'Our Solution', subtitle: 'From conversations to content decisions.', detail: 'AudienceIQ combines multilingual comment analysis, semantic intelligence, competitor research and retrieval-augmented generation to identify viewer demands and evidence-backed topics.' },
-  { number: '04', icon: Code2, title: 'Technology Stack', subtitle: 'Inside the intelligence engine.', detail: 'React, Vite and Tailwind power the interface. FastAPI, Pydantic and YouTube Data API provide the backend. ChromaDB and RAG are planned; embeddings and preprocessing are implemented.', },
+  { number: '01', icon: ScanSearch, title: 'Problem Statement', subtitle: 'The challenge behind content creation.', detail: 'Content creators struggle to understand audience expectations hidden across thousands of comments. Manual research is time-consuming, competitor analysis is fragmented, and content decisions often rely on assumptions rather than real audience demand.' },
+  { number: '02', icon: Layers, title: 'Project Description', subtitle: 'Intelligence built for creators.', detail: 'AudienceIQ is an AI-powered audience intelligence platform that analyzes YouTube channels, competitor activity and audience conversations to transform unstructured feedback into meaningful content insights.' },
+  { number: '03', icon: Workflow, title: 'Our Solution', subtitle: 'From conversations to content decisions.', detail: 'AudienceIQ combines multilingual comment analysis, semantic intelligence, competitor research and retrieval-augmented generation to identify viewer demands, discover content gaps and recommend relevant video topics supported by audience evidence.' },
+  {
+    number: '04',
+    icon: Code2,
+    title: 'Technology Stack',
+    subtitle: 'Inside the intelligence engine.',
+    detail: 'AudienceIQ uses a focused full-stack architecture. Completed and planned technologies are listed below.',
+    technologies: [
+      { label: 'Frontend', value: 'React, Vite, Tailwind CSS, Recharts' },
+      { label: 'Backend', value: 'Python, FastAPI, Pydantic' },
+      { label: 'AI and retrieval', value: 'Existing LLM provider, LangChain, Sentence Transformers, ChromaDB' },
+      { label: 'Data', value: 'YouTube Data API, SQLite, SQLAlchemy, Pandas, Scikit-learn' },
+    ],
+  },
 ]
 
 const features = [
@@ -29,9 +42,130 @@ const features = [
 export default function LandingPage() {
   const navigate = useNavigate()
   const proximityRef = useRef(null)
-  const [expandedCard, setExpandedCard] = useState(null)
+  const [activeCard, setActiveCard] = useState(null)
+  const ActiveCardIcon = activeCard?.icon
+  const [panelPosition, setPanelPosition] = useState({ left: 0, top: 0, placement: 'right' })
+  const [panelReady, setPanelReady] = useState(false)
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches
+  )
+  const activeAnchorRef = useRef(null)
+  const floatingPanelRef = useRef(null)
+  const closeTimerRef = useRef(null)
 
   const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
+
+  const cancelClose = () => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
+  const scheduleClose = () => {
+    cancelClose()
+    closeTimerRef.current = window.setTimeout(() => setActiveCard(null), 140)
+  }
+
+  const openCard = (card, anchor) => {
+    cancelClose()
+    activeAnchorRef.current = anchor
+    setPanelReady(isMobile)
+    setActiveCard(card)
+  }
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 860px)')
+    const handleChange = (event) => setIsMobile(event.matches)
+    media.addEventListener?.('change', handleChange)
+
+    const closeOnOutsidePointer = (event) => {
+      if (!activeCard) return
+      if (
+        activeAnchorRef.current?.contains(event.target) ||
+        floatingPanelRef.current?.contains(event.target)
+      ) return
+      setActiveCard(null)
+    }
+
+    document.addEventListener('pointerdown', closeOnOutsidePointer)
+    return () => {
+      cancelClose()
+      media.removeEventListener?.('change', handleChange)
+      document.removeEventListener('pointerdown', closeOnOutsidePointer)
+    }
+  }, [activeCard])
+
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') setActiveCard(null)
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!activeCard || isMobile) return undefined
+
+    const positionPanel = () => {
+      const anchor = activeAnchorRef.current
+      const panel = floatingPanelRef.current
+      if (!anchor || !panel) return
+
+      const anchorRect = anchor.getBoundingClientRect()
+      const panelRect = panel.getBoundingClientRect()
+      const gap = 14
+      const viewportPad = 16
+      const width = panelRect.width
+      const height = panelRect.height
+      const viewportWidth = window.innerWidth
+      const viewportHeight = window.innerHeight
+
+      let left
+      let top
+      let placement = 'right'
+
+      if (anchorRect.right + gap + width <= viewportWidth - viewportPad) {
+        left = anchorRect.right + gap
+        placement = 'right'
+      } else if (anchorRect.left - gap - width >= viewportPad) {
+        left = anchorRect.left - gap - width
+        placement = 'left'
+      } else {
+        left = Math.min(
+          Math.max(viewportPad, anchorRect.left + (anchorRect.width - width) / 2),
+          viewportWidth - width - viewportPad,
+        )
+        placement = 'bottom'
+      }
+
+      top = anchorRect.top + (anchorRect.height - height) / 2
+
+      if (placement === 'bottom') {
+        if (anchorRect.bottom + gap + height <= viewportHeight - viewportPad) {
+          top = anchorRect.bottom + gap
+        } else if (anchorRect.top - gap - height >= viewportPad) {
+          top = anchorRect.top - gap - height
+          placement = 'top'
+        } else {
+          top = viewportPad
+        }
+      }
+
+      left = Math.min(Math.max(viewportPad, left), viewportWidth - width - viewportPad)
+      top = Math.min(Math.max(viewportPad, top), viewportHeight - height - viewportPad)
+      setPanelPosition({ left, top, placement })
+      setPanelReady(true)
+    }
+
+    positionPanel()
+    window.addEventListener('resize', positionPanel)
+    window.addEventListener('scroll', positionPanel, true)
+    return () => {
+      window.removeEventListener('resize', positionPanel)
+      window.removeEventListener('scroll', positionPanel, true)
+    }
+  }, [activeCard, isMobile])
 
   return (
     <div className="landing">
@@ -101,7 +235,7 @@ export default function LandingPage() {
           <div className="hero-card-grid" id="product">
             {cards.map((card) => {
               const Icon = card.icon
-              const expanded = expandedCard === card.number
+              const active = activeCard?.number === card.number
               return (
                 <GlassSurface
                   key={card.number}
@@ -109,21 +243,35 @@ export default function LandingPage() {
                   borderWidth={0.08}
                   blur={14}
                   opacity={0.72}
-                  className={`hero-info-card ${expanded ? 'expanded' : ''}`}
+                  className={`hero-info-card ${active ? 'active' : ''}`}
                 >
                   <button
                     type="button"
                     className="hero-info-button"
-                    onClick={() => setExpandedCard(expanded ? null : card.number)}
-                    onFocus={() => setExpandedCard(card.number)}
-                    aria-expanded={expanded}
+                    onMouseEnter={(event) => openCard(card, event.currentTarget)}
+                    onMouseLeave={scheduleClose}
+                    onFocus={(event) => openCard(card, event.currentTarget)}
+                    onBlur={scheduleClose}
+                    onClick={(event) => {
+                      if (active) scheduleClose()
+                      else openCard(card, event.currentTarget)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        if (active) scheduleClose()
+                        else openCard(card, event.currentTarget)
+                      }
+                    }}
+                    aria-haspopup="dialog"
+                    aria-expanded={active}
+                    aria-controls="hero-information-panel"
                   >
                     <span className="card-number">{card.number}</span>
                     <Icon className="card-icon" size={21} />
                     <div className="card-text">
                       <h3>{card.title}</h3>
                       <p className="card-subtitle">{card.subtitle}</p>
-                      <p className="card-detail">{card.detail}</p>
                     </div>
                     <ArrowRight className="card-arrow" size={17} />
                   </button>
@@ -234,6 +382,53 @@ export default function LandingPage() {
         </button>
         <span>Audience intelligence for better creator decisions.</span>
       </footer>
+
+      {activeCard && createPortal(
+        <>
+          {isMobile && (
+            <button
+              type="button"
+              className="hero-card-popover-backdrop"
+              aria-label="Close information panel"
+              onClick={() => setActiveCard(null)}
+            />
+          )}
+          <aside
+            ref={floatingPanelRef}
+            id="hero-information-panel"
+            role="dialog"
+            aria-modal={isMobile ? 'true' : undefined}
+            aria-label={`${activeCard.title} details`}
+            className={`hero-card-popover ${panelReady ? 'hero-card-popover-ready' : ''} ${isMobile ? 'hero-card-popover-mobile' : ''}`}
+            style={isMobile ? undefined : {
+              left: `${panelPosition.left}px`,
+              top: `${panelPosition.top}px`,
+              '--popover-placement': panelPosition.placement,
+            }}
+            onMouseEnter={cancelClose}
+            onMouseLeave={scheduleClose}
+          >
+            <div className="hero-card-popover-header">
+              <span className="hero-card-popover-number">{activeCard.number}</span>
+              {ActiveCardIcon && <ActiveCardIcon className="hero-card-popover-icon" size={20} aria-hidden="true" />}
+            </div>
+            <h3>{activeCard.title}</h3>
+            <div className="hero-card-popover-divider" />
+            <p className="hero-card-popover-detail">{activeCard.detail}</p>
+            {activeCard.technologies && (
+              <div className="hero-card-popover-tech">
+                {activeCard.technologies.map((item) => (
+                  <div key={item.label}>
+                    <span>{item.label}</span>
+                    <p>{item.value}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
+        </>,
+        document.body,
+      )}
     </div>
   )
 }

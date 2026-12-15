@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     flag_promotional_spam: bool = True
     exclude_emoji_only_from_embeddings: bool = True
     max_comment_text_length: int = 10000
+    rag_context_limit: int = 8
+    rag_history_limit: int = 6
+    rag_min_cosine_similarity: float = 0.20
+    min_retrieval_similarity: float | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -22,37 +22,47 @@ def get_embedding_model():
         )
     except Exception as exc:
         raise RuntimeError(
-            f"Failed to initialize embedding model '{settings.embedding_model}'"
+            f"Failed to initialize embedding model "
+            f"'{settings.embedding_model}'"
         ) from exc
 
 
 def embed_text(text: str) -> np.ndarray:
+    # Preserve backward compatibility for empty text
     if not text or not text.strip():
         return np.array([], dtype=np.float32)
-    embedding = embed_texts([text])
-    return embedding[0]
+
+    return embed_texts([text])[0]
 
 
 def embed_texts(texts: Sequence[str]) -> np.ndarray:
-    clean_texts = [text.strip() for text in texts if text and text.strip()]
-    if not clean_texts:
+    # Handle empty batches
+    if len(texts) == 0:
         return np.empty((0, 0), dtype=np.float32)
 
+    # Prevent incorrect mapping between texts and embeddings
+    if any(not text or not text.strip() for text in texts):
+        raise ValueError("Embedding texts cannot be empty")
+
+    # Load or reuse the cached embedding model
     model = get_embedding_model()
+
+    # Remove unnecessary whitespace
+    clean_texts = [text.strip() for text in texts]
+
+    # Generate normalized batch embeddings
     embeddings = model.encode(
         clean_texts,
+        batch_size=32,
         convert_to_numpy=True,
         normalize_embeddings=True,
         show_progress_bar=False,
     )
+
+    # Ensure consistent data type and dimensions
     result = np.asarray(embeddings, dtype=np.float32)
+
     if result.ndim == 1:
         result = result.reshape(1, -1)
-    norms = np.linalg.norm(result, axis=1, keepdims=True)
-    result = np.divide(
-        result,
-        norms,
-        out=np.zeros_like(result),
-        where=norms > 1e-12,
-    )
+
     return result

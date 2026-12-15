@@ -467,7 +467,11 @@ def preprocess_comments(comments: list[dict]) -> PreprocessingResult:
 
 def export_processed_dataset(
     result: PreprocessingResult,
-    output_path: str | Path = "backend/data/processed_comments.json",
+output_path: str | Path = (
+    Path(__file__).resolve().parents[2]
+    / "data"
+    / "processed_comments.json"
+),
 ) -> Path:
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
