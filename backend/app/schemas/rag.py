@@ -61,6 +61,7 @@ class ContentRecommendation(BaseModel):
     why_it_fits: str
     basis: Literal[
         "audience_demand",
+        "inferred_interest",
         "audience_preference",
         "content_continuation",
         "competitor_inspired",
