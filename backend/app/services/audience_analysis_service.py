@@ -13,6 +13,7 @@ from app.services.competitor_service import (
 )
 from app.services.audience_signal_service import analyze_audience_signals
 from app.services.channel_dna_service import build_channel_dna
+from app.services.opportunity_service import generate_opportunities
 from app.services.embedding_service import get_embedding_model
 from app.services.niche_service import (
     NICHE_SOURCE_HEURISTIC,
@@ -443,7 +444,21 @@ def build_intelligence(
         llm=llm,
     )
     warnings.extend(signal_warnings)
-    return {"channel_dna": channel_dna, "audience_signals": audience_signals}
+
+    _report(progress_callback, "intelligence", "Turning audience signals into content opportunities", 96)
+    opportunities, opportunity_warnings = generate_opportunities(
+        audience_signals,
+        channel_dna,
+        collected.get("own_videos") or [],
+        collected.get("competitors") or [],
+        llm=llm,
+    )
+    warnings.extend(opportunity_warnings)
+    return {
+        "channel_dna": channel_dna,
+        "audience_signals": audience_signals,
+        "opportunities": opportunities,
+    }
 
 
 def run_audience_analysis(
