@@ -114,6 +114,7 @@ def collect_audience_data(
             start + round((end - start) * done / max(total, 1)),
         )
 
+    own_reports: list[dict] = []
     own_comments = collect_channel_comments(
         channel=own_analysis["channel"],
         videos=own_videos,
@@ -121,6 +122,7 @@ def collect_audience_data(
         max_comments_per_video=comments_per_video,
         warning_callback=warnings.append,
         progress_callback=own_progress,
+        collection_reports=own_reports,
     )
 
     _report(progress_callback, "competitors")
@@ -131,6 +133,12 @@ def collect_audience_data(
         max_comments_per_video=comments_per_video,
     )
     warnings.extend(competitor_warnings)
+
+    competitor_reports = [
+        report
+        for competitor in competitors
+        for report in competitor.pop("collection_reports", None) or []
+    ]
 
     combined_comments = []
     seen_comment_ids = set()
@@ -166,8 +174,109 @@ def collect_audience_data(
             ),
             "total_comments": len(combined_comments),
             "requested_comments_per_video": comments_per_video,
+            "collection": build_collection_statistics(
+                own_reports + competitor_reports,
+                combined_comments,
+                comments_per_video,
+                warnings,
+            ),
         },
     }
+
+
+SAMPLING_DESCRIPTION = (
+    "Per video: relevance-ordered comments first, then the newest comments, "
+    "then more relevance-ordered comments if recent ones ran out or were "
+    "duplicates. Top-level comments only; replies are not collected. This is a "
+    "sample and does not represent the whole audience."
+)
+
+
+def build_collection_statistics(
+    reports: list[dict],
+    combined_comments: list[dict],
+    comments_per_video: int,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """Deterministic coverage numbers for the collection stage."""
+    def videos_with(status: str) -> list[dict]:
+        return [
+            {"video_id": r.get("video_id"), "video_title": r.get("video_title"),
+             "channel_name": r.get("channel_name"), "source_type": r.get("source_type")}
+            for r in reports
+            if r.get("status") == status
+        ]
+
+    collected = sum(r.get("collected", 0) for r in reports)
+    cross_video_duplicates = sum(r.get("cross_video_duplicates", 0) for r in reports)
+    by_strategy = {
+        strategy: sum((r.get("by_strategy") or {}).get(strategy, 0) for r in reports)
+        for strategy in ("relevance", "time")
+    }
+    return {
+        "sampling_strategy": {
+            "description": SAMPLING_DESCRIPTION,
+            "recent_fraction": settings.recent_comment_fraction,
+            "max_pages_per_video": settings.max_comment_pages_per_video,
+            "comments_per_video": comments_per_video,
+        },
+        "videos_attempted": len(reports),
+        "requested_comments": comments_per_video * len(reports),
+        "collected_comments": collected,
+        "unique_comments": len(combined_comments),
+        "duplicates_skipped_within_videos": sum(
+            r.get("duplicates_skipped", 0) for r in reports
+        ),
+        "duplicates_removed_across_videos": cross_video_duplicates
+        + max(0, collected - cross_video_duplicates - len(combined_comments)),
+        "comments_by_strategy": by_strategy,
+        "own_comments": sum(
+            1 for c in combined_comments if c.get("source_type") == "own"
+        ),
+        "competitor_comments": sum(
+            1 for c in combined_comments if c.get("source_type") == "competitor"
+        ),
+        "videos_with_disabled_comments": videos_with("comments_disabled"),
+        "videos_unavailable": videos_with("unavailable"),
+        "videos_failed": videos_with("error"),
+        "videos_below_limit": [
+            {"video_id": r.get("video_id"), "video_title": r.get("video_title"),
+             "collected": r.get("collected", 0), "reason": r.get("stop_reason")}
+            for r in reports
+            if r.get("status") == "ok" and r.get("collected", 0) < r.get("requested", 0)
+        ],
+        "api_pages_fetched": sum(r.get("pages_fetched", 0) for r in reports),
+        "api_pages_from_cache": sum(r.get("cached_pages", 0) for r in reports),
+        "per_video": reports,
+        "warnings": list(warnings),
+        "sample_note": SAMPLING_DESCRIPTION,
+    }
+
+
+def add_preprocessing_coverage(
+    statistics: dict[str, Any],
+    preprocessing_statistics: dict[str, Any],
+    indexing_statistics: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Add eligible/skipped counts to the collection statistics."""
+    collection = dict(statistics.get("collection") or {})
+    unique = preprocessing_statistics.get("unique_comment_records", 0)
+    eligible = preprocessing_statistics.get("embedding_eligible_comments", 0)
+    collection.update({
+        "eligible_comments": eligible,
+        "skipped_comments": unique - eligible,
+        "skipped_breakdown": {
+            "suspected_spam": preprocessing_statistics.get("suspected_spam_comments", 0),
+            "noise": preprocessing_statistics.get("noise_comments", 0),
+            "emoji_only_reactions": (
+                preprocessing_statistics.get("quality_flag_distribution") or {}
+            ).get("emoji_only", 0),
+            "invalid_records": preprocessing_statistics.get("invalid_records", 0),
+        },
+        "indexed_comments": (indexing_statistics or {}).get("indexed_comments", 0),
+        "reused_embeddings": (indexing_statistics or {}).get("reused_embeddings", 0),
+    })
+    return {**statistics, "collection": collection}
 
 
 def _disabled_preprocessing_statistics(comment_count: int) -> dict[str, Any]:
@@ -278,7 +387,11 @@ def process_collected_data(
         "preprocessing_statistics": preprocessing_statistics,
         "dataset_id": dataset_id,
         "indexing_statistics": indexing_statistics,
-        "statistics": collected.get("statistics") or {},
+        "statistics": add_preprocessing_coverage(
+            collected.get("statistics") or {},
+            preprocessing_statistics,
+            indexing_statistics,
+        ),
         "warnings": warnings,
         "status": "completed",
     }

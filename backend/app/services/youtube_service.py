@@ -3,6 +3,7 @@ import threading
 from urllib.parse import urlparse
 from googleapiclient.discovery import build
 from app.core.config import settings
+from app.database.cache_database import get_cached, make_cache_key, set_cached
 import json
 import logging
 from googleapiclient.errors import HttpError
@@ -191,53 +192,103 @@ def get_recent_videos(
         })
 
     return videos
-def get_video_comments(
+UNAVAILABLE_REASONS = {"commentsDisabled", "videoNotFound", "videoNotAccessible"}
+
+
+def _comment_page(youtube, params: dict) -> dict:
+    """Fetch one commentThreads page, reusing a cached copy when fresh."""
+    cache_key = make_cache_key("commentThreads.list", params)
+    cached = get_cached(cache_key)
+    if cached is not None:
+        cached["_from_cache"] = True
+        return cached
+    response = youtube.commentThreads().list(**params).execute(num_retries=2)
+    set_cached(cache_key, response)
+    return response
+
+
+def _comment_record(item: dict, video_id: str, strategy: str) -> tuple[str, dict]:
+    top_comment = item["snippet"]["topLevelComment"]
+    snippet = top_comment["snippet"]
+    return top_comment["id"], {
+        "comment_id": top_comment["id"],
+        "video_id": video_id,
+        "text": snippet["textDisplay"],
+        "like_count": snippet.get("likeCount", 0),
+        "reply_count": item["snippet"].get("totalReplyCount", 0),
+        "published_at": snippet["publishedAt"],
+        "updated_at": snippet["updatedAt"],
+        "sampling_strategy": strategy,
+    }
+
+
+def get_video_comments_with_report(
     video_id: str,
     max_comments: int = settings.max_comments_per_video,
     recent_fraction: float = settings.recent_comment_fraction,
     warning_callback=None,
-):
+    max_pages: int | None = None,
+) -> tuple[list[dict], dict]:
+    """Sample a mix of relevance-ordered and recent comments for one video.
 
+    Passes, all sharing one page budget (each page costs 1 quota unit):
+
+    1. ``relevance`` until its share of the target is reached;
+    2. ``time`` (newest first) until the total target is reached;
+    3. ``relevance`` again if recent comments were exhausted or were mostly
+       duplicates, so overlap between the two orders does not shrink the
+       sample.
+
+    Returns ``(comments, report)``; the report records what was requested,
+    collected per strategy, duplicates skipped, pages used and why
+    collection stopped.
+    """
+    report: dict = {
+        "video_id": video_id,
+        "requested": max(0, max_comments),
+        "collected": 0,
+        "by_strategy": {"relevance": 0, "time": 0},
+        "duplicates_skipped": 0,
+        "pages_fetched": 0,
+        "cached_pages": 0,
+        "status": "ok",
+        "stop_reason": "limit_reached",
+    }
     if max_comments <= 0:
-        return []
+        report["stop_reason"] = "no_comments_requested"
+        return [], report
     if not 0 <= recent_fraction <= 1:
         raise ValueError("recent_fraction must be between 0 and 1")
 
+    page_budget = max(1, max_pages or settings.max_comment_pages_per_video)
     youtube = get_youtube_client()
+    comments: list[dict] = []
+    seen_comment_ids: set[str] = set()
+    recent_target = min(max_comments, round(max_comments * recent_fraction))
+    relevance_target = max_comments - recent_target
+    next_tokens: dict[str, str | None] = {}
+    exhausted: set[str] = set()
 
-    comments = []
-    seen_comment_ids = set()
-    recent_limit = min(max_comments, round(max_comments * recent_fraction))
-    relevance_limit = max_comments - recent_limit
-
-    for order, order_limit in (
-        ("relevance", relevance_limit),
-        ("time", max_comments),
-    ):
-        next_page_token = None
-        while len(comments) < (order_limit if order == "relevance" else max_comments):
-            remaining = (
-                order_limit - len(comments)
-                if order == "relevance"
-                else max_comments - len(comments)
-            )
-            if remaining <= 0:
-                break
-
+    def run_pass(order: str, target_total: int) -> bool:
+        """Fetch pages of ``order`` until ``target_total`` comments are
+        collected. Returns False when collection must stop entirely."""
+        while len(comments) < target_total and order not in exhausted:
+            if report["pages_fetched"] >= page_budget:
+                report["stop_reason"] = "page_budget_reached"
+                return False
             params = {
                 "part": "snippet",
                 "videoId": video_id,
-                "maxResults": min(remaining, 100),
+                # Quota is charged per request, not per item, so always ask
+                # for a full page; extra items are simply not used.
+                "maxResults": 100,
                 "textFormat": "plainText",
                 "order": order,
             }
-            if next_page_token:
-                params["pageToken"] = next_page_token
-
+            if next_tokens.get(order):
+                params["pageToken"] = next_tokens[order]
             try:
-                response = youtube.commentThreads().list(**params).execute(
-                    num_retries=2
-                )
+                response = _comment_page(youtube, params)
             except HttpError as error:
                 try:
                     error_data = json.loads(error.content.decode("utf-8"))
@@ -247,41 +298,65 @@ def get_video_comments(
                     item.get("reason")
                     for item in error_data.get("error", {}).get("errors", [])
                 }
-                if reasons & {"commentsDisabled", "videoNotFound", "videoNotAccessible"}:
+                if reasons & UNAVAILABLE_REASONS:
                     logger.warning(
                         "Could not collect comments for video %s (%s)",
                         video_id,
                         ", ".join(sorted(reasons)),
                     )
+                    report["status"] = (
+                        "comments_disabled" if "commentsDisabled" in reasons else "unavailable"
+                    )
+                    report["stop_reason"] = report["status"]
                     if warning_callback:
                         warning_callback(
                             f"Comments unavailable for video {video_id}: "
                             f"{', '.join(sorted(reasons))}."
                         )
-                    return comments
+                    return False
                 raise
+            report["pages_fetched"] += 1
+            if response.get("_from_cache"):
+                report["cached_pages"] += 1
 
             for item in response.get("items", []):
-                top_comment = item["snippet"]["topLevelComment"]
-                snippet = top_comment["snippet"]
-                comment_id = top_comment["id"]
+                if len(comments) >= target_total:
+                    break
+                comment_id, record = _comment_record(item, video_id, order)
                 if comment_id in seen_comment_ids:
+                    report["duplicates_skipped"] += 1
                     continue
                 seen_comment_ids.add(comment_id)
-                comments.append({
-                    "comment_id": comment_id,
-                    "video_id": video_id,
-                    "text": snippet["textDisplay"],
-                    "like_count": snippet.get("likeCount", 0),
-                    "reply_count": item["snippet"].get("totalReplyCount", 0),
-                    "published_at": snippet["publishedAt"],
-                    "updated_at": snippet["updatedAt"],
-                })
-                if len(comments) >= max_comments:
-                    break
+                comments.append(record)
+                report["by_strategy"][order] += 1
 
-            next_page_token = response.get("nextPageToken")
-            if not next_page_token:
-                break
+            next_tokens[order] = response.get("nextPageToken")
+            if not next_tokens[order]:
+                exhausted.add(order)
+        return True
 
-    return comments[:max_comments]
+    if (
+        run_pass("relevance", relevance_target)
+        and run_pass("time", max_comments)
+        and run_pass("relevance", max_comments)
+    ):
+        if len(comments) < max_comments:
+            report["stop_reason"] = "all_available_comments_collected"
+
+    report["collected"] = len(comments)
+    return comments, report
+
+
+def get_video_comments(
+    video_id: str,
+    max_comments: int = settings.max_comments_per_video,
+    recent_fraction: float = settings.recent_comment_fraction,
+    warning_callback=None,
+):
+    comments, _report = get_video_comments_with_report(
+        video_id,
+        max_comments=max_comments,
+        recent_fraction=recent_fraction,
+        warning_callback=warning_callback,
+    )
+    return comments

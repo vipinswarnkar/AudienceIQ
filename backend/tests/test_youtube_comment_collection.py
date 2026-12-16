@@ -73,4 +73,5 @@ def test_comments_mix_relevance_and_recent_pages_without_duplicate_ids(monkeypat
     assert [call["order"] for call in youtube.threads.calls] == [
         "relevance", "time", "time"
     ]
-    assert youtube.threads.calls[0]["maxResults"] == 2
+    # Quota is per request, so full pages are always requested.
+    assert youtube.threads.calls[0]["maxResults"] == 100

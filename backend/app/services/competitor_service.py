@@ -381,6 +381,9 @@ def _collect_competitor_comments(
     max_workers: int,
 ) -> tuple[list[dict], list[str]]:
     warnings: list[str] = []
+    reports: list[dict] = []
+    # Per-video collection reports travel on the competitor record.
+    competitor["collection_reports"] = reports
     try:
         return collect_channel_comments(
             channel=competitor,
@@ -389,6 +392,7 @@ def _collect_competitor_comments(
             max_comments_per_video=max_comments_per_video,
             warning_callback=warnings.append,
             max_workers=max_workers,
+            collection_reports=reports,
         ), warnings
     except HttpError as exc:
         status = getattr(exc.resp, "status", None)

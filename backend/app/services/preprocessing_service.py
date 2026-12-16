@@ -22,16 +22,33 @@ URL_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Romanized Hindi words that are not also common English words. "please",
+# "plz" and "me" used to be here, which labeled "Please make part 2" as
+# Hinglish.
 HINGLISH_WORDS = {
-    "bhai", "bhaiya", "banao", "bana", "karo", "kijiye", "ka", "ki",
-    "ke", "hai", "hain", "nahi", "nahin", "kya", "kaise", "mein", "me",
-    "se", "aur", "ye", "yeh", "wala", "wali", "plz", "please",
+    "bhai", "bhaiya", "bhaiyya", "banao", "bana", "banaye", "banaiye", "karo",
+    "kijiye", "ka", "ki", "ke", "hai", "hain", "nahi", "nahin", "nhi", "kya",
+    "kaise", "kaisa", "mein", "mai", "se", "aur", "ye", "yeh", "wala", "wali",
+    "bahut", "bohot", "bhut", "accha", "acha", "achha", "mast", "yaar", "yar",
+    "bhi", "tha", "thi", "kar", "raha", "rahe", "rahi", "hota", "hoti", "apka",
+    "aapka", "aap", "apne", "tum", "tumhara", "hum", "humko", "mujhe", "kuch",
+    "sab", "sabse", "jaisa", "jaise", "kyu", "kyun", "kab", "kaha", "jab",
+    "badiya", "badhiya", "zabardast", "jabardast", "shandar", "maza", "mazaa",
+    "dekho", "dekha", "lagta", "laga", "wahi", "abhi", "isko", "usko", "unka",
+    "hoga", "chahiye", "samajh", "samjha", "gaya", "gayi", "diya", "liya",
 }
 
 ENGLISH_WORDS = {
     "please", "make", "project", "tutorial", "python", "video", "explain",
     "part", "working", "how", "why", "what", "when", "where", "the",
     "and", "with", "for", "this", "that", "database", "data", "code",
+    "a", "an", "is", "are", "was", "were", "it", "you", "your", "i", "my",
+    "we", "they", "to", "of", "in", "on", "so", "but", "not", "do", "can",
+    "love", "loved", "great", "good", "nice", "awesome", "amazing", "best",
+    "thanks", "thank", "helpful", "really", "very", "more", "next", "about",
+    "like", "just", "one", "all", "have", "has", "had", "be", "been", "me",
+    "bro", "man", "wow", "lol", "omg", "content", "channel", "videos",
+    "episode", "song", "music", "funny", "school", "days", "remember",
 }
 
 
@@ -133,10 +150,12 @@ def detect_noise(text: str) -> dict:
     if len(urls) >= 3:
         quality_flags.append("excessive_repeated_links")
 
+    # Emoji-only comments ("😂😂", "❤️") are audience reactions, not noise.
+    # They stay in the dataset and are only kept out of text embeddings when
+    # EXCLUDE_EMOJI_ONLY_FROM_EMBEDDINGS is on.
     is_noise = bool(set(quality_flags) & {
         "empty",
         "url_only",
-        "emoji_only",
         "repeated_character_noise",
     })
     return {
@@ -183,15 +202,17 @@ def detect_language(text: str) -> dict:
     else:
         script = "unknown"
 
-    words = set(re.findall(r"[A-Za-z]+", text.lower()))
+    tokens = re.findall(r"[A-Za-z]+", text.lower())
+    hinglish_hits = sum(1 for token in tokens if token in HINGLISH_WORDS)
+    english_hits = sum(1 for token in tokens if token in ENGLISH_WORDS)
 
     if has_devanagari and not has_latin:
         language = "hindi"
     elif has_latin and has_devanagari:
         language = "hinglish"
-    elif words & HINGLISH_WORDS:
+    elif hinglish_hits and (hinglish_hits >= 2 or hinglish_hits >= english_hits):
         language = "hinglish"
-    elif words & ENGLISH_WORDS:
+    elif english_hits:
         language = "english"
     elif has_latin:
         language = "unknown"
@@ -203,6 +224,49 @@ def detect_language(text: str) -> dict:
         "script": script,
         "language_detection_method": "heuristic",
     }
+
+
+PRAISE_PATTERN = re.compile(
+    r"\b(love|loved|loving|great|awesome|amazing|nice|good|best|superb|excellent|"
+    r"fantastic|brilliant|wonderful|beautiful|cool|helpful|useful|thanks|thank you|"
+    r"thx|appreciate|wow|op|fire|goat|legend|mast|badhiya|badiya|zabardast|"
+    r"jabardast|shandar|accha|acha|achha|kamaal|kamal|maza|mazaa)\b",
+    re.IGNORECASE,
+)
+_PRAISE_FILLER = {
+    "video", "videos", "vid", "content", "work", "job", "bro", "bhai", "sir",
+    "man", "dude", "yaar", "very", "so", "really", "too", "much", "the", "a",
+    "an", "this", "that", "it", "is", "was", "your", "you", "keep", "it", "up",
+    "going", "as", "always", "channel", "bahut", "bohot", "bhut", "hai", "h",
+    "ho", "one", "of", "ever", "for", "sharing", "and", "just", "simply",
+    "please", "more", "again", "nice", "love", "loved", "great", "best",
+    "awesome", "amazing", "thank", "thanks", "guys", "all", "stuff", "thing",
+    "things", "upload", "uploading", "watching", "watched", "subscribed",
+    "first", "today", "now", "from", "india", "here", "there", "what", "wow",
+    "hello", "everyone", "god", "bless", "lots", "lot", "keep", "posting",
+    "aap", "aapka", "apka", "aapki", "apki", "ka", "ki", "ke", "aur", "bhi",
+    "ekdum", "dil", "heart", "che", "hain",
+}
+
+
+def classify_praise(text: str) -> Optional[str]:
+    """Separate generic praise ("Nice video bro") from specific appreciation
+    ("Loved how you explained the retry logic").
+
+    Returns ``"generic_praise"``, ``"specific_appreciation"`` or ``None`` when
+    the comment contains no praise. Generic praise is never treated as
+    evidence of demand for a specific topic.
+    """
+    if not text or not PRAISE_PATTERN.search(text):
+        return None
+    tokens = [token for token in re.findall(r"[^\W_]+", text.casefold())]
+    content_words = [
+        token for token in tokens
+        if token not in _PRAISE_FILLER
+        and not PRAISE_PATTERN.fullmatch(token)
+        and len(token) > 2
+    ]
+    return "specific_appreciation" if content_words else "generic_praise"
 
 
 def _fingerprint(text: str) -> str:
@@ -242,9 +306,11 @@ def _is_suspected_promotional_spam(text: str, urls: list[str]) -> tuple[bool, li
     if re.search(r"\bsubscribe\b", lowered) and re.search(r"\b(earn|money|view|views|subscriber)\b", lowered):
         flags.append("engagement_farming")
 
+    # Only self-promotion counts: "I will subscribe to your channel, please
+    # make part 2" is a genuine viewer comment.
     if (
-        re.search(r"\b(subscribe|subscription)\b", lowered)
-        and re.search(r"\b(channel|please)\b", lowered)
+        re.search(r"\b(subscribe|subscription|sub)\b", lowered)
+        and re.search(r"\b(my channel|sub ?4 ?sub|subscribe back|sub back)\b", lowered)
         and len(text.split()) <= 12
     ):
         flags.append("repetitive_subscription_request")
@@ -345,6 +411,7 @@ def preprocess_comment(comment: dict) -> tuple[Optional[ProcessedComment], Optio
         quality_flags=quality_flags,
         embedding_eligible=embedding_eligible,
         truncated=truncated,
+        praise_type=classify_praise(cleaned_text),
     )
     return processed, None
 
@@ -390,6 +457,11 @@ def preprocess_comments(comments: list[dict]) -> PreprocessingResult:
         processed.script
         for processed in unique_records
     )
+    praise_distribution = Counter(
+        processed.praise_type
+        for processed in unique_records
+        if processed.praise_type
+    )
     quality_flag_distribution: Counter[str] = Counter()
     for processed in unique_records:
         for flag in processed.quality_flags:
@@ -433,6 +505,7 @@ def preprocess_comments(comments: list[dict]) -> PreprocessingResult:
         language_distribution=dict(sorted(language_distribution.items())),
         script_distribution=dict(sorted(script_distribution.items())),
         quality_flag_distribution=dict(sorted(quality_flag_distribution.items())),
+        praise_distribution=dict(sorted(praise_distribution.items())),
         warnings=warnings,
     )
 

@@ -5,8 +5,8 @@ the next one starts.
 
 | Milestone | Status |
 |---|---|
-| 1. Application reliability | Completed, awaiting review |
-| 2. Reliable and meaningful data collection | Not started |
+| 1. Application reliability | Completed (merged in PR #1) |
+| 2. Reliable and meaningful data collection | Completed, awaiting review |
 | 3. Channel DNA | Not started |
 | 4. Audience emotion and signal intelligence | Not started |
 | 5. Emotion-to-content opportunity engine | Not started |
@@ -15,6 +15,76 @@ the next one starts.
 | 8. Content brief generator | Not started |
 | 9. Testing and evaluation | Not started |
 | 10. Documentation and final delivery | Not started |
+
+## Milestone 2: Reliable and meaningful data collection
+
+Branch: `milestone-2-data-collection`
+
+### Root causes found
+
+| Symptom | Root cause |
+|---|---|
+| Fewer comments than requested | The sampler fetched relevance-ordered comments first, then the newest comments. The newest comments are often the same ones, so many recent results were duplicates and the sample came out short even when the video had more comments. |
+| Wasted quota | `maxResults` was set to the number still needed. Quota is charged per request, not per item, so small pages cost the same and needed more requests. |
+| No record of what was collected | Only totals were stored. There was no record of what was requested per video, which videos had comments disabled, or why a video came up short. |
+| Emoji reactions discarded | Emoji-only comments ("😂😂", "❤️") were marked as noise. |
+| English labeled as Hinglish | "please", "plz" and "me" were in the Hinglish word list and checked before English, so "Please make part 2" was labeled Hinglish. Common English praise was labeled "unknown". |
+| Genuine viewers flagged as spam | "I will subscribe to your channel, please make part 2" matched the self-promotion rule. |
+| Generic praise treated as a preference | Any comment with "nice" or "great" could support an "audience preference" idea, including "Nice video bro". |
+| Re-analysis repeats everything | Every run re-downloaded every API page and re-embedded every comment. |
+
+### Changes
+
+**Sampling** (`youtube_service.get_video_comments_with_report`)
+- Three passes share one page budget: relevance, then newest, then relevance again if recent comments ran out or were duplicates.
+- Every request asks for a full page of 100 comments. `MAX_COMMENT_PAGES_PER_VIDEO` (default 6) caps quota per video.
+- Each comment records its `sampling_strategy` (relevance or time). Top-level comments only.
+- A per-video report records what was requested and collected, the count per strategy, duplicates skipped, pages fetched, pages from cache, status (ok, comments_disabled, unavailable or error) and the stop reason (limit reached, all available collected, page budget reached or disabled).
+
+**Collection statistics** (`audience_analysis_service.build_collection_statistics`, `add_preprocessing_coverage`)
+- Stored in `statistics.collection` and returned by `/api/analyses/{id}/statistics`. Includes:
+  - the sampling strategy description and limits
+  - requested, collected, unique, eligible and skipped comments, with a breakdown of skips
+  - own and competitor counts, and comments per strategy
+  - duplicates within and across videos
+  - videos with disabled comments, unavailable or failed videos, and videos below the limit (with reasons)
+  - API pages fetched and from cache, reused embeddings, the per-video reports, warnings, and a sample note saying the data does not represent the whole audience
+- All counts are computed from collected records.
+
+**Preprocessing** (`preprocessing_service.py`, `schemas/comment.py`)
+- Emoji-only comments are kept as reactions. They are no longer noise, and are only left out of text embeddings (`EXCLUDE_EMOJI_ONLY_FROM_EMBEDDINGS`).
+- Language detection scores tokens: Hinglish needs real romanized-Hindi words, and the English and Hinglish word lists are larger. Hindi text is preserved exactly.
+- New `praise_type` field: `generic_praise` ("Nice video bro", "bahut badhiya") or `specific_appreciation` ("Great editing", "Kamaal ka editing"). `praise_distribution` is reported in the statistics.
+- The subscription-spam rule only flags self-promotion ("my channel", "sub4sub").
+- Short and emotional comments ("Part 2?", "W", "Same 😭", "This reminded me of my school days") stay eligible.
+
+**Reuse**
+- YouTube API cache: `commentThreads` pages are cached in SQLite (`youtube_api_cache` table) for `YOUTUBE_CACHE_TTL_SECONDS` (default 6 hours). Cache errors fall back to the live API.
+- Embedding reuse: each comment record stores an `embedding_key` (model + exact text). Re-indexing copies vectors already in Chroma and embeds only new text. The count is reported as `reused_embeddings`.
+
+**RAG**
+- `praise_type` is stored in the Chroma metadata. Generic praise can no longer support an `audience_preference` idea.
+
+**Frontend**
+- New `CollectionCoverage` panel on the Analyze page. It shows requested, collected, unique and eligible counts, skip reasons, cache and embedding reuse, the sample note, and an expandable list of videos with disabled comments, failures or fewer comments than requested.
+
+### Test results
+
+- Backend: 155 tests. 154 passed locally (33 are new in `tests/test_data_collection_milestone2.py`). The one Hugging Face test can't download its model here; it passed in GitHub Actions for Milestone 1 and needs to pass again.
+- Frontend: `npm run build` succeeds. `npm run lint` reports 0 errors and the same 10 warnings in files this milestone did not change.
+
+### Remaining limitations
+
+- Replies are not collected; only top-level comments.
+- Language detection is still a word-list heuristic, and praise classification is rule-based. Milestone 4 adds LLM-based signal extraction.
+- The API cache covers comment pages only. Channel and video metadata are always fetched live, so new uploads appear.
+- No real-channel smoke test: no YouTube credentials were available in development.
+
+### Files modified
+
+Backend: `app/core/config.py`, `app/database/cache_database.py` (new), `app/services/youtube_service.py`, `app/services/comment_service.py`, `app/services/competitor_service.py`, `app/services/audience_analysis_service.py`, `app/services/preprocessing_service.py`, `app/services/vector_store_service.py`, `app/services/rag_service.py`, `app/schemas/comment.py`, `app/api/analyses.py`, `.env.example`, `tests/conftest.py`, `tests/test_data_collection_milestone2.py` (new), `tests/test_reliability_milestone1.py`, `tests/test_youtube_comment_collection.py`.
+
+Frontend: `src/components/CollectionCoverage.jsx` (new), `src/pages/AnalyzePage.jsx`, `src/index.css`.
 
 ## Milestone 1: Application reliability
 
