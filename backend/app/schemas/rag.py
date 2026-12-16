@@ -86,3 +86,9 @@ class ChatResponse(BaseModel):
     status: str = "completed"
     intent: str = "general"
     recommendations: list[ContentRecommendation] = Field(default_factory=list)
+    # Set when the message refined a content brief (e.g. "Make the O2 brief funnier").
+    brief: Optional[dict[str, Any]] = None
+
+
+class BriefRefineRequest(BaseModel):
+    instruction: str = Field(min_length=3, max_length=1000)

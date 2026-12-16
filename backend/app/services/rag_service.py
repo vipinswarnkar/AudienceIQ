@@ -16,6 +16,13 @@ from app.services.llm_service import (
     invoke_llm,
     invoke_structured,
 )
+from app.services.brief_service import (
+    BriefNotFoundError,
+    analysis_id_for_dataset,
+    brief_to_text,
+    parse_brief_request,
+    refine_brief,
+)
 from app.services.retrieval_service import retrieve_knowledge
 from app.services.video_index_service import (
     get_videos_collection,
@@ -727,6 +734,27 @@ def generate_answer(
     return invoke_llm(prompt, llm=llm).text
 
 
+def _refine_brief_from_chat(question: str, dataset_id: str, opportunity_id: str, llm=None) -> dict[str, Any]:
+    base = {
+        "citations": [], "retrieved_evidence": [], "retrieved_count": 0,
+        "warnings": [], "intent": "brief_refinement", "recommendations": [],
+    }
+    analysis_id = analysis_id_for_dataset(dataset_id)
+    try:
+        if analysis_id is None:
+            raise BriefNotFoundError("Analysis not found")
+        entry = refine_brief(analysis_id, opportunity_id, question, llm=llm)
+    except BriefNotFoundError as error:
+        return {**base, "answer": f"{error}. Open Content Opportunities to see valid IDs.", "status": "insufficient_evidence"}
+    brief = entry["current"]
+    return {
+        **base,
+        "answer": "Updated the brief.\n" + brief_to_text(brief),
+        "status": "completed",
+        "brief": brief,
+    }
+
+
 def run_rag(
     question: str,
     dataset_id: str,
@@ -740,6 +768,9 @@ def run_rag(
         question,
         history or [],
     )
+    brief_opportunity = parse_brief_request(question)
+    if brief_opportunity:
+        return _refine_brief_from_chat(question, dataset_id, brief_opportunity, llm)
     intent = route_query_intent(rewritten_question)
     analysis = load_analysis_context(dataset_id)
     if intent == "numerical":
