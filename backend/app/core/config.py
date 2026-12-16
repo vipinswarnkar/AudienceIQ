@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     max_comment_pages_per_video: int = 6
     # Reuse YouTube API responses for this long (0 disables the cache).
     youtube_cache_ttl_seconds: int = 21600
+
+    # Audience signal intelligence (Milestone 4)
+    max_cluster_comments: int = 3000
+    min_theme_size: int = 3
+    theme_distance_threshold: float = 0.55
+    representatives_per_theme: int = 5
+    themes_per_llm_call: int = 8
+    max_llm_themes: int = 24
     preload_embedding_model: bool = True
     min_retrieval_similarity: float | None = None
 

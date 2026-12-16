@@ -11,6 +11,7 @@ from app.services.competitor_service import (
     YouTubeApiError,
     analyze_competitors,
 )
+from app.services.audience_signal_service import analyze_audience_signals
 from app.services.channel_dna_service import build_channel_dna
 from app.services.embedding_service import get_embedding_model
 from app.services.niche_service import (
@@ -432,7 +433,17 @@ def build_intelligence(
         llm=llm,
     )
     warnings.extend(dna_warnings)
-    return {"channel_dna": channel_dna}
+
+    _report(progress_callback, "intelligence", "Finding audience themes and emotions", 93)
+    audience_signals, signal_warnings = analyze_audience_signals(
+        processed_comments,
+        dataset_id,
+        channel_name=(collected.get("channel") or {}).get("channel_name", ""),
+        use_vector_store=use_vector_store,
+        llm=llm,
+    )
+    warnings.extend(signal_warnings)
+    return {"channel_dna": channel_dna, "audience_signals": audience_signals}
 
 
 def run_audience_analysis(
