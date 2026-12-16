@@ -1,10 +1,43 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { API_BASE_URL } from '../services/apiClient.js'
 import { SectionHeading } from '../components/ui.jsx'
+import { getPublicSettings } from '../services/channelApi.js'
+
+const PRESET_LABELS = { quick: 'Quick', standard: 'Standard', deep: 'Deep' }
+const LIMIT_ROWS = [
+  ['max_videos', 'Own videos'],
+  ['max_competitors', 'Competitors'],
+  ['max_competitor_videos', 'Videos per competitor'],
+  ['max_comments_per_video', 'Comments per video'],
+]
+
+function formatSeconds(value) {
+  if (value == null) return 'Unknown'
+  if (value === 0) return 'Off'
+  if (value >= 3600) return `${Math.round(value / 3600)} h`
+  if (value >= 60) return `${Math.round(value / 60)} min`
+  return `${value} s`
+}
 
 export default function SettingsPage() {
   const { mode, setMode, backend, selectedChannel } = useWorkspace()
+  const [config, setConfig] = useState(null)
+  const [configError, setConfigError] = useState(null)
+  const [defaultPreset, setDefaultPreset] = useState(() => localStorage.getItem('audienceiq-default-preset') || 'standard')
+  useEffect(() => {
+    const controller = new AbortController()
+    getPublicSettings(controller.signal).then((result) => {
+      if (result.error?.cancelled) return
+      if (result.error) setConfigError(result.error.message)
+      else setConfig(result.data)
+    })
+    return () => controller.abort()
+  }, [backend.status])
+  function chooseDefaultPreset(value) {
+    setDefaultPreset(value)
+    localStorage.setItem('audienceiq-default-preset', value)
+  }
   const [reduced, setReduced] = useState(() => localStorage.getItem('audienceiq-reduced-motion') === 'true')
   function toggleReduced(value) {
     setReduced(value)
@@ -32,13 +65,57 @@ export default function SettingsPage() {
           <div className="settings-toggle-row"><div><b>Application mode</b><p>Switch between synthetic demo evidence and actual backend data.</p></div><button type="button" className={`mode-toggle ${mode}`} onClick={() => setMode(mode === 'demo' ? 'live' : 'demo')}>{mode}</button></div>
           <div className="settings-toggle-row"><div><b>Reduced motion</b><p>Reduce interface and React Bits animation movement.</p></div><input type="checkbox" checked={reduced} onChange={(event) => toggleReduced(event.target.checked)} /></div>
         </article>
+        <article className="panel settings-wide">
+          <SectionHeading eyebrow="Analysis presets" title="Collection limits" description="Pick the preset the Analyze page starts with. You can still change each limit there before running an analysis." />
+          {config ? (
+            <div className="table-wrap">
+              <table className="data-table preset-table">
+                <thead>
+                  <tr><th>Limit</th>{Object.keys(config.presets).map((name) => (
+                    <th key={name}>
+                      <button type="button" className={`preset-choice ${defaultPreset === name ? 'active' : ''}`} onClick={() => chooseDefaultPreset(name)} aria-pressed={defaultPreset === name}>
+                        {PRESET_LABELS[name] || name}{defaultPreset === name ? ' · default' : ''}
+                      </button>
+                    </th>
+                  ))}<th>Maximum</th></tr>
+                </thead>
+                <tbody>
+                  {LIMIT_ROWS.map(([key, label]) => (
+                    <tr key={key}><td>{label}</td>{Object.entries(config.presets).map(([name, limits]) => <td key={name}>{limits[key]}</td>)}<td>{config.maximums[key]}</td></tr>
+                  ))}
+                  <tr><td>Most comments collected</td>{Object.entries(config.presets).map(([name, l]) => (
+                    <td key={name}>{(l.max_videos * l.max_comments_per_video + l.max_competitors * l.max_competitor_videos * l.max_comments_per_video).toLocaleString()}</td>
+                  ))}<td /></tr>
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="muted-note">{configError ? `Could not load settings: ${configError}` : 'Loading backend settings…'}</p>}
+        </article>
         <article className="panel">
-          <SectionHeading eyebrow="Analysis preferences" title="Configured limits" />
-          <dl className="settings-list">
-            <div><dt>Maximum own videos</dt><dd>5</dd></div><div><dt>Maximum competitors</dt><dd>3</dd></div>
-            <div><dt>Competitor videos</dt><dd>3</dd></div><div><dt>Comments per video</dt><dd>50</dd></div>
-          </dl>
-          <small>These values reflect backend configuration and are displayed, not edited here.</small>
+          <SectionHeading eyebrow="Backend configuration" title="Collection speed" />
+          {config && (
+            <dl className="settings-list">
+              <div><dt>Parallel YouTube requests</dt><dd>{config.collection.youtube_max_workers}</dd></div>
+              <div><dt>Comment pages per video (max)</dt><dd>{config.collection.max_comment_pages_per_video}</dd></div>
+              <div><dt>Share of recent comments</dt><dd>{Math.round(config.collection.recent_comment_fraction * 100)}%</dd></div>
+              <div><dt>YouTube response cache</dt><dd>{formatSeconds(config.collection.youtube_cache_ttl_seconds)}</dd></div>
+              <div><dt>Job timeout</dt><dd>{formatSeconds(config.collection.analysis_job_timeout_seconds)}</dd></div>
+            </dl>
+          )}
+          <small className="muted-note">Change these in backend/.env and restart the backend.</small>
+        </article>
+        <article className="panel">
+          <SectionHeading eyebrow="Backend configuration" title="AI and themes" />
+          {config && (
+            <dl className="settings-list">
+              <div><dt>AI model</dt><dd>{config.ai.model || 'Not configured'}</dd></div>
+              <div><dt>Fallback models</dt><dd>{config.ai.fallback_model_count}</dd></div>
+              <div><dt>AI timeout / retries</dt><dd>{formatSeconds(config.ai.timeout_seconds)} / {config.ai.max_retries}</dd></div>
+              <div><dt>Minimum theme size</dt><dd>{config.intelligence.min_theme_size} comments</dd></div>
+              <div><dt>Themes named per AI call</dt><dd>{config.intelligence.themes_per_llm_call}</dd></div>
+            </dl>
+          )}
+          <small className="muted-note">API keys are never shown here.</small>
         </article>
         <article className="panel">
           <SectionHeading eyebrow="Local data" title="Planner storage" />

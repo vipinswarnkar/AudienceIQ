@@ -20,23 +20,23 @@ const cards = [
     icon: Code2,
     title: 'Technology Stack',
     subtitle: 'Inside the intelligence engine.',
-    detail: 'AudienceIQ uses a focused full-stack architecture. Completed and planned technologies are listed below.',
+    detail: 'AudienceIQ runs as one FastAPI service with SQLite and a local ChromaDB, plus a React frontend. No paid infrastructure; any OpenAI-compatible AI model works.',
     technologies: [
       { label: 'Frontend', value: 'React, Vite, Tailwind CSS, Recharts' },
       { label: 'Backend', value: 'Python, FastAPI, Pydantic' },
-      { label: 'AI and retrieval', value: 'Existing LLM provider, LangChain, Sentence Transformers, ChromaDB' },
-      { label: 'Data', value: 'YouTube Data API, SQLite, SQLAlchemy, Pandas, Scikit-learn' },
+      { label: 'AI and retrieval', value: 'Any OpenAI-compatible model via LangChain, Sentence Transformers, ChromaDB RAG' },
+      { label: 'Data and analytics', value: 'YouTube Data API, SQLite, SQLAlchemy, scikit-learn clustering, multilingual emotion rules' },
     ],
   },
 ]
 
 const features = [
-  { icon: BrainCircuit, title: 'Audience Intelligence', text: 'Turn comments and viewer language into structured audience demand.' },
-  { icon: Search, title: 'Competitor Discovery', text: 'Find relevant channels through real YouTube search and semantic ranking.' },
-  { icon: BarChart3, title: 'Sentiment Analysis', text: 'Prepare for audience emotion and intent analysis in upcoming phases.' },
-  { icon: Target, title: 'Content Gap Detection', text: 'Compare audience requests with existing channel coverage.' },
-  { icon: MessageCircleQuestion, title: 'Audience AI Chat', text: 'A future research assistant grounded in retrieved audience evidence.' },
-  { icon: FileText, title: 'Content Strategy', text: 'Move from audience signals to practical video briefs and planning.' },
+  { icon: BrainCircuit, title: 'Channel DNA', text: 'Recurring topics, formats, series and which uploads beat your own median, with verified facts kept apart from guesses.' },
+  { icon: BarChart3, title: 'Audience Emotions', text: 'Nostalgia, curiosity, frustration, relatability and more, labeled on every comment in English, Hindi and Hinglish.' },
+  { icon: Search, title: 'Competitor Themes', text: 'See what competitor audiences talk about, what you share and where you can stand apart.' },
+  { icon: Target, title: 'Content Opportunities', text: 'Ideas built from audience themes, each labeled as explicit demand, inferred interest or creative suggestion.' },
+  { icon: FileText, title: 'Content Briefs', text: 'Titles, hook, structure and thumbnail concept with the supporting comments attached. Refine in one line.' },
+  { icon: MessageCircleQuestion, title: 'Audience AI Chat', text: 'Ask about your audience and get answers that cite real comments and videos.' },
 ]
 
 export default function LandingPage() {
@@ -219,7 +219,7 @@ export default function LandingPage() {
             />
             <h2>Understand your audience.<br /><span>Create what matters.</span></h2>
             <p className="hero-description">
-              Transform audience conversations, competitor insights and real viewer demands into actionable content strategies powered by artificial intelligence.
+              Convert audience feelings into content opportunities. AudienceIQ reads your comments and your competitors', finds what viewers feel and care about, and turns it into evidence-labeled video ideas and briefs.
             </p>
             <div className="hero-buttons">
               <StarBorder as="button" type="button" onClick={() => navigate('/app')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
@@ -322,11 +322,11 @@ export default function LandingPage() {
           <h2 className="landing-section-title">From audience signals to content strategy.</h2>
           <div className="workflow">
             {[
-              ['01', 'Connect Your Channel'],
-              ['02', 'Discover Relevant Competitors'],
-              ['03', 'Analyze Audience Conversations'],
-              ['04', 'Identify Content Opportunities'],
-              ['05', 'Build an Evidence-Backed Strategy'],
+              ['01', 'Paste Your Channel Link'],
+              ['02', 'Collect Your and Competitor Comments'],
+              ['03', 'Find Emotions and Themes'],
+              ['04', 'Get Evidence-Labeled Ideas'],
+              ['05', 'Generate and Refine Briefs'],
             ].map(([number, title], index) => (
               <div className="workflow-step" key={title}>
                 <span>{number}</span>
@@ -344,18 +344,19 @@ export default function LandingPage() {
           <div>
             <div className="section-kicker">Technology architecture</div>
             <h2 className="landing-section-title">One intelligence pipeline.</h2>
-            <p className="architecture-description">Completed stages are part of the current backend. Planned analytics and RAG stages are shown separately.</p>
+            <p className="architecture-description">Every stage listed here runs in the current version. Collected data is saved before the AI stages, so a failed AI step can be retried without downloading again.</p>
           </div>
           <div className="architecture">
             {[
-              ['YouTube Data API', 'completed'],
-              ['Channel and Competitor Discovery', 'completed'],
-              ['Audience Comment Collection', 'completed'],
-              ['Multilingual Preprocessing', 'completed'],
-              ['Embeddings and ChromaDB', 'planned'],
-              ['Semantic Clustering and Analytics', 'planned'],
-              ['Retrieval-Augmented Generation', 'planned'],
-              ['Audience Insights and Strategy', 'planned'],
+              ['Channel and Competitor Discovery', 'live'],
+              ['Parallel Comment Collection with Cache', 'live'],
+              ['Multilingual Preprocessing', 'live'],
+              ['Embeddings and ChromaDB', 'live'],
+              ['Channel DNA', 'live'],
+              ['Emotion Labels and Theme Clustering', 'live'],
+              ['Content Opportunity Engine', 'live'],
+              ['Content Brief Generator', 'live'],
+              ['Retrieval-Augmented Chat', 'live'],
             ].map(([label, status]) => (
               <div className={`architecture-row ${status}`} key={label}>
                 <span>{label}</span><b>{status}</b>
@@ -369,7 +370,7 @@ export default function LandingPage() {
         <div>
           <div className="section-kicker">Start with real audience evidence</div>
           <h2>Your next great video starts with your audience.</h2>
-          <p>Discover what viewers are asking for and turn real audience demand into a content strategy.</p>
+          <p>See what viewers feel, what they ask for and what they have not asked for yet, with every idea labeled by the evidence behind it.</p>
         </div>
         <StarBorder as="button" type="button" onClick={() => navigate('/app')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
           Start Analyzing <ArrowRight size={16} />

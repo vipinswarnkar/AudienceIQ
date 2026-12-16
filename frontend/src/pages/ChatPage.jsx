@@ -40,7 +40,7 @@ export default function ChatPage() {
 
   async function send(text) {
     const prompt = text || question.trim()
-    if (!prompt) return
+    if (!prompt || chatLoading) return
     if (mode === 'live') {
       if (!datasetId) {
         setMessages((items) => [
@@ -135,7 +135,8 @@ export default function ChatPage() {
             </div>
           ))}
         </div>
-        <div className="suggested-questions">{questions.map((item) => <button type="button" key={item} onClick={() => send(item)}>{item}</button>)}</div>
+        {chatLoading && <div className="chat-message assistant thinking"><div className="message-meta">AudienceIQ live</div><p>Thinking… AI answers can take up to a minute on free models.</p></div>}
+        <div className="suggested-questions">{questions.map((item) => <button type="button" key={item} disabled={chatLoading} onClick={() => send(item)}>{item}</button>)}</div>
         <div className="chat-composer">
           <button type="button" aria-label="Source filters"><SlidersHorizontal size={17} /></button>
           <input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && send()} placeholder={mode === 'demo' ? 'Ask about the demo audience' : 'Ask about the live audience'} disabled={chatLoading} />

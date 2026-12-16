@@ -30,14 +30,25 @@ function validYouTubeInput(value) {
   return text.startsWith('@') || /^UC[\w-]{22}$/.test(text) || /^https?:\/\/(www\.|m\.)?(youtube\.com)/i.test(text)
 }
 
+// Keep in sync with ANALYSIS_PRESETS in backend/app/schemas/analysis.py.
+const PRESET_LIMITS = {
+  quick: [3, 2, 3, 20],
+  standard: [10, 3, 5, 50],
+  deep: [20, 5, 10, 100],
+}
+
 export default function AnalyzePage() {
   const { mode, selectedChannel, competitors, statistics, currentAnalysis, setLoading, setError, error, openLiveAnalysis } = useWorkspace()
   const [input, setInput] = useState('')
-  const [preset, setPreset] = useState('standard')
-  const [maxOwn, setMaxOwn] = useState(10)
-  const [maxCompetitors, setMaxCompetitors] = useState(3)
-  const [maxVideos, setMaxVideos] = useState(5)
-  const [maxComments, setMaxComments] = useState(50)
+  const [initialPreset] = useState(() => {
+    const saved = localStorage.getItem('audienceiq-default-preset')
+    return PRESET_LIMITS[saved] ? saved : 'standard'
+  })
+  const [preset, setPreset] = useState(initialPreset)
+  const [maxOwn, setMaxOwn] = useState(PRESET_LIMITS[initialPreset][0])
+  const [maxCompetitors, setMaxCompetitors] = useState(PRESET_LIMITS[initialPreset][1])
+  const [maxVideos, setMaxVideos] = useState(PRESET_LIMITS[initialPreset][2])
+  const [maxComments, setMaxComments] = useState(PRESET_LIMITS[initialPreset][3])
   const [validation, setValidation] = useState(null)
   const [processing, setProcessing] = useState(false)
   const [progressMessage, setProgressMessage] = useState('Starting audience analysis')
@@ -49,11 +60,7 @@ export default function AnalyzePage() {
     + maxCompetitors * maxVideos * maxComments
 
   function choosePreset(value) {
-    const limits = {
-      quick: [3, 2, 3, 20],
-      standard: [10, 3, 5, 50],
-      deep: [20, 5, 10, 100],
-    }[value]
+    const limits = PRESET_LIMITS[value]
     setPreset(value)
     setMaxOwn(limits[0])
     setMaxCompetitors(limits[1])
