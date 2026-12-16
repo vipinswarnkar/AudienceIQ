@@ -280,3 +280,14 @@ html[data-reduced-motion="true"] *::after {
   html { scroll-behavior:auto; }
   *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
 }
+
+/* Milestone 1: analysis progress, retry and recommendation labels */
+.progress-track { height: 6px; border-radius: 999px; background: rgba(148,163,184,.15); overflow: hidden; margin: 8px 0 10px; }
+.progress-fill { height: 100%; background: linear-gradient(90deg,#818CF8,#38BDF8); transition: width .4s ease; }
+.stage-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 8px; }
+.stage-list li { border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; font-size: 10px; color: var(--text-muted); }
+.stage-list li.active { border-color: rgba(129,140,248,.6); color: #c7d2fe; }
+.stage-list li.done { border-color: rgba(52,211,153,.4); color: #6ee7b7; }
+.retry-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); font-size: 12px; }
+.recommendation-basis.template-note { margin-left: 6px; border-color: rgba(251,191,36,.35); color: #fcd34d; }
+.chat-warning { display: block; margin-top: 6px; color: #fcd34d; font-size: 11px; }

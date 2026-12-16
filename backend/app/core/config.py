@@ -8,14 +8,28 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: str = "development"
 
-    # LLM
-    llm_provider: str = "qwen"
+    # LLM (any OpenAI-compatible endpoint; nothing is hardcoded)
+    llm_provider: str = "openai_compatible"
     llm_model: str = ""
     llm_base_url: str = ""
     llm_api_key: str = ""
+    # Comma-separated models tried in order when the primary model is
+    # unavailable or rate limited. Only models listed here are ever used,
+    # so a paid model is never selected unless you configure it.
+    llm_fallback_models: str = ""
+    llm_temperature: float = 0.3
+    llm_timeout_seconds: float = 60.0
+    llm_max_retries: int = 2
+    llm_retry_backoff_seconds: float = 1.0
 
     # YouTube
     youtube_api_key: str = ""
+
+    # API
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:4173,http://127.0.0.1:4173"
+    )
 
     # Database
     database_url: str = "sqlite:///./data/audienceiq.db"
@@ -44,7 +58,11 @@ class Settings(BaseSettings):
     rag_context_limit: int = 8
     rag_history_limit: int = 6
     rag_min_cosine_similarity: float = 0.20
+    # A running job is marked failed when it has reported no progress for
+    # this many seconds (heartbeat timeout, not total runtime).
     analysis_job_timeout_seconds: int = 900
+    youtube_max_workers: int = 8
+    preload_embedding_model: bool = True
     min_retrieval_similarity: float | None = None
 
     model_config = SettingsConfigDict(
@@ -52,6 +70,24 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore"
     )
+
+
+    @property
+    def llm_models(self) -> list[str]:
+        models: list[str] = []
+        for model in [self.llm_model, *self.llm_fallback_models.split(",")]:
+            model = model.strip()
+            if model and model not in models:
+                models.append(model)
+        return models
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
 
 
 settings = Settings()

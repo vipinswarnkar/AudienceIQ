@@ -1,27 +1,9 @@
-from openai import OpenAI
-from app.core.config import settings
+"""Check that the configured LLM models respond.
 
+Usage (from backend/):  python check_llm_connection.py
+"""
+import json
 
-client = OpenAI(
-    base_url=settings.llm_base_url,
-    api_key=settings.llm_api_key
-)
+from app.services.llm_service import check_llm_connection
 
-
-response = client.chat.completions.create(
-    model=settings.llm_model,
-    messages=[
-        {
-            "role": "system",
-            "content": "You are a YouTube audience analyst."
-        },
-        {
-            "role": "user",
-            "content": "Suggest 3 video topics for a Python programming channel."
-        }
-    ],
-    temperature=0.3
-)
-
-
-print(response.choices[0].message.content)
+print(json.dumps(check_llm_connection(), indent=2))

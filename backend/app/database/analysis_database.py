@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from sqlalchemy import JSON, DateTime, String, Text, create_engine, inspect, text
+from sqlalchemy import JSON, DateTime, Integer, String, Text, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.core.config import settings
@@ -31,6 +31,12 @@ class AnalysisRecord(AnalysisBase):
     warnings: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Pipeline stage currently running (or the one that failed) and 0-100 progress.
+    stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    progress: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failed_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Normalized channel input, used to reject duplicate concurrent jobs.
+    channel_key: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -43,6 +49,11 @@ class AnalysisRecord(AnalysisBase):
         onupdate=lambda: datetime.now(timezone.utc),
     )
 
+
+if settings.database_url.startswith("sqlite:///"):
+    Path(settings.database_url.removeprefix("sqlite:///")).parent.mkdir(
+        parents=True, exist_ok=True
+    )
 
 analysis_engine = create_engine(
     settings.database_url,
@@ -60,14 +71,21 @@ def ensure_analysis_schema() -> None:
         column["name"]
         for column in inspector.get_columns("audience_analyses")
     }
-    if "status_message" not in columns:
-        with analysis_engine.begin() as connection:
-            connection.execute(
-                text(
-                    "ALTER TABLE audience_analyses "
-                    "ADD COLUMN status_message TEXT"
+    added_columns = {
+        "status_message": "TEXT",
+        "stage": "VARCHAR(32)",
+        "progress": "INTEGER",
+        "failed_stage": "VARCHAR(32)",
+        "channel_key": "VARCHAR(255)",
+    }
+    with analysis_engine.begin() as connection:
+        for name, column_type in added_columns.items():
+            if name not in columns:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE audience_analyses ADD COLUMN {name} {column_type}"
+                    )
                 )
-            )
 
 
 ensure_analysis_schema()

@@ -239,7 +239,7 @@ def test_combined_comment_deduplication(monkeypatch):
     monkeypatch.setattr(
         audience_service,
         "analyze_channel",
-        lambda channel_input, max_videos: own_analysis,
+        lambda channel_input, max_videos, **kwargs: own_analysis,
     )
     monkeypatch.setattr(
         audience_service,

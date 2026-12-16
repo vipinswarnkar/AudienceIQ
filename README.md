@@ -68,6 +68,7 @@ Configure backend secrets only in `backend/.env`:
 - `LLM_API_KEY`
 - `LLM_BASE_URL`
 - `LLM_MODEL`
+- `LLM_FALLBACK_MODELS` (optional, comma-separated, tried in order)
 - `DATABASE_URL`
 - `CHROMA_PATH`
 - `EMBEDDING_MODEL`
@@ -78,11 +79,13 @@ frontend environment variables.
 ## API Overview
 
 - `GET /health`
+- `GET /health/llm` (tests each configured model)
 - `POST /api/channel/validate`
 - `POST /api/analyses`
 - `GET /api/analyses`
 - `GET /api/analyses/{analysis_id}`
-- `GET /api/analyses/{analysis_id}/status`
+- `GET /api/analyses/{analysis_id}/status` (stage, progress, failure details)
+- `POST /api/analyses/{analysis_id}/retry` (re-run AI stages on stored YouTube data)
 - `GET /api/analyses/{analysis_id}/competitors`
 - `GET /api/analyses/{analysis_id}/comments`
 - `GET /api/analyses/{analysis_id}/statistics`
@@ -104,13 +107,26 @@ npm run build
 ## Known Limitations
 
 - Analysis jobs run inside the FastAPI process and are not durable queues.
-- Restarting while a job is running may leave it marked as running or failed.
+  Jobs interrupted by a restart are marked failed on startup and can be
+  retried from their stored YouTube data when collection had finished.
 - Language detection is heuristic.
 - Retrieved comments are a relevance-ordered sample, not a complete audience survey.
 - Recent and relevance-ordered comments are sampled within the selected limits; actual counts can be lower.
 - Intent routing and demand/preference safeguards use lightweight deterministic rules, not a full sentiment engine.
 - Numerical answers use stored analysis data; audience samples are not population-wide statistics.
 - Live YouTube testing depends on API credentials and quota.
+
+## Reliability
+
+See [docs/milestones.md](docs/milestones.md) for the milestone log, root
+causes found and test results.
+
+- LLM calls use bounded retries, typed errors and configured fallback models.
+- If niche detection fails, a labeled keyword profile is used so collection continues.
+- Collected YouTube data is saved before the AI stages; failed AI stages can be retried.
+- Comment collection uses bounded concurrency (`YOUTUBE_MAX_WORKERS`).
+- Content-idea questions always return ideas, labeled by basis. If the model is
+  unavailable, labeled template ideas are returned instead.
 
 ## Deferred Features
 

@@ -38,7 +38,15 @@ class AnalysisStatusResponse(BaseModel):
     status: str
     channel_name: Optional[str] = None
     warnings: list[str] = Field(default_factory=list)
+    # True when an identical analysis was already running and its id was
+    # returned instead of starting a duplicate job.
+    reused_existing_job: bool = False
     status_message: Optional[str] = None
+    stage: Optional[str] = None
+    progress: Optional[int] = None
+    failed_stage: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -57,6 +65,11 @@ class AnalysisRecordResponse(BaseModel):
     indexing_statistics: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     status_message: Optional[str] = None
+    stage: Optional[str] = None
+    progress: Optional[int] = None
+    failed_stage: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
 

@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
 
 import numpy as np
@@ -160,45 +161,61 @@ def enrich_competitor_candidates(
                 "recent_videos": [],
             }
 
-    results = []
+    merged_candidates = []
     for candidate in candidates:
-        channel_id = candidate["channel_id"]
-        channel = enriched.get(channel_id)
+        channel = enriched.get(candidate["channel_id"])
         if not channel:
             continue
         merged = {**candidate, **channel}
         merged["matched_keywords"] = candidate.get("matched_keywords", [])
         merged["recent_videos"] = []
-        if merged.get("uploads_playlist_id"):
-            try:
-                merged["recent_videos"] = get_recent_videos(
-                    merged["uploads_playlist_id"],
-                    max_videos=max_videos,
-                )
-            except HttpError as exc:
-                status = getattr(exc.resp, "status", None)
-                reasons = set(_http_error_reasons(exc))
-                if status in (401, 403) or reasons & {
-                    "dailyLimitExceeded",
-                    "quotaExceeded",
-                    "userRateLimitExceeded",
-                }:
-                    raise YouTubeApiError(
-                        "YouTube authentication or quota failure while retrieving competitor videos"
-                    ) from exc
-                logger.warning(
-                    "Could not retrieve recent videos for competitor %s: %s",
-                    channel_id,
-                    exc,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Could not retrieve recent videos for competitor %s: %s",
-                    channel_id,
-                    exc,
-                )
-        results.append(merged)
-    return results
+        merged_candidates.append(merged)
+
+    # Recent uploads are fetched for every candidate before ranking; doing it
+    # concurrently removes most of the competitor-discovery wait.
+    workers = max(1, min(settings.youtube_max_workers, len(merged_candidates)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="yt-videos") as executor:
+        video_lists = list(executor.map(
+            lambda merged: _load_recent_videos(merged, max_videos),
+            merged_candidates,
+        ))
+    for merged, videos in zip(merged_candidates, video_lists):
+        merged["recent_videos"] = videos
+    return merged_candidates
+
+
+def _load_recent_videos(merged: dict, max_videos: int) -> list[dict]:
+    channel_id = merged["channel_id"]
+    if not merged.get("uploads_playlist_id"):
+        return []
+    try:
+        return get_recent_videos(
+            merged["uploads_playlist_id"],
+            max_videos=max_videos,
+        )
+    except HttpError as exc:
+        status = getattr(exc.resp, "status", None)
+        reasons = set(_http_error_reasons(exc))
+        if status in (401, 403) or reasons & {
+            "dailyLimitExceeded",
+            "quotaExceeded",
+            "userRateLimitExceeded",
+        }:
+            raise YouTubeApiError(
+                "YouTube authentication or quota failure while retrieving competitor videos"
+            ) from exc
+        logger.warning(
+            "Could not retrieve recent videos for competitor %s: %s",
+            channel_id,
+            exc,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Could not retrieve recent videos for competitor %s: %s",
+            channel_id,
+            exc,
+        )
+    return []
 
 
 def _channel_profile(channel: dict) -> str:
@@ -333,49 +350,69 @@ def analyze_competitors(
         min_similarity=settings.min_competitor_similarity,
     )
 
+    # Collect every competitor at once; the per-video worker budget is split
+    # between competitors so total concurrency stays near YOUTUBE_MAX_WORKERS.
+    per_competitor_workers = max(
+        1, settings.youtube_max_workers // max(len(selected), 1)
+    )
+    workers = max(1, len(selected))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="yt-competitors") as executor:
+        outcomes = list(executor.map(
+            lambda competitor: _collect_competitor_comments(
+                competitor,
+                max_comments_per_video,
+                per_competitor_workers,
+            ),
+            selected,
+        ))
+
     comments: list[dict] = []
-    for competitor in selected:
-        try:
-            competitor_comments = collect_channel_comments(
-                channel=competitor,
-                videos=competitor.get("recent_videos", []),
-                source_type="competitor",
-                max_comments_per_video=max_comments_per_video,
-                warning_callback=warnings.append,
-            )
-        except HttpError as exc:
-            status = getattr(exc.resp, "status", None)
-            reasons = set(_http_error_reasons(exc))
-            if status in (401, 403) or reasons & {
-                "dailyLimitExceeded",
-                "quotaExceeded",
-                "userRateLimitExceeded",
-            }:
-                raise YouTubeApiError(
-                    "YouTube authentication or quota failure while collecting competitor comments"
-                ) from exc
-            logger.warning(
-                "Could not collect comments for competitor %s: %s",
-                competitor["channel_id"],
-                exc,
-            )
-            warnings.append(
-                f"Comment collection partially failed for competitor {competitor['channel_id']}"
-            )
-            competitor["comments_collected"] = 0
-            continue
-        except Exception as exc:
-            logger.warning(
-                "Could not collect comments for competitor %s: %s",
-                competitor["channel_id"],
-                exc,
-            )
-            warnings.append(
-                f"Comment collection partially failed for competitor {competitor['channel_id']}"
-            )
-            competitor["comments_collected"] = 0
-            continue
+    for competitor, (competitor_comments, competitor_warnings) in zip(selected, outcomes):
+        warnings.extend(competitor_warnings)
         competitor["comments_collected"] = len(competitor_comments)
         comments.extend(competitor_comments)
 
     return selected, comments, warnings, candidate_count
+
+
+def _collect_competitor_comments(
+    competitor: dict,
+    max_comments_per_video: int,
+    max_workers: int,
+) -> tuple[list[dict], list[str]]:
+    warnings: list[str] = []
+    try:
+        return collect_channel_comments(
+            channel=competitor,
+            videos=competitor.get("recent_videos", []),
+            source_type="competitor",
+            max_comments_per_video=max_comments_per_video,
+            warning_callback=warnings.append,
+            max_workers=max_workers,
+        ), warnings
+    except HttpError as exc:
+        status = getattr(exc.resp, "status", None)
+        reasons = set(_http_error_reasons(exc))
+        if status in (401, 403) or reasons & {
+            "dailyLimitExceeded",
+            "quotaExceeded",
+            "userRateLimitExceeded",
+        }:
+            raise YouTubeApiError(
+                "YouTube authentication or quota failure while collecting competitor comments"
+            ) from exc
+        logger.warning(
+            "Could not collect comments for competitor %s: %s",
+            competitor["channel_id"],
+            exc,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Could not collect comments for competitor %s: %s",
+            competitor["channel_id"],
+            exc,
+        )
+    warnings.append(
+        f"Comment collection partially failed for competitor {competitor['channel_id']}"
+    )
+    return [], warnings

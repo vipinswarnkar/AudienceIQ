@@ -1,4 +1,5 @@
 import re
+import threading
 from urllib.parse import urlparse
 from googleapiclient.discovery import build
 from app.core.config import settings
@@ -8,13 +9,28 @@ from googleapiclient.errors import HttpError
 
 logger = logging.getLogger(__name__)
 
-def get_youtube_client():
+_client_cache = threading.local()
 
-    return build(
-        "youtube",
-        "v3",
-        developerKey=settings.youtube_api_key
-    )
+
+def get_youtube_client():
+    """Return a YouTube client reused within the current thread.
+
+    Building a client parses the discovery document, so it is cached instead
+    of rebuilt for every request. The underlying httplib2 transport is not
+    thread-safe, so each worker thread keeps its own client.
+    """
+    client = getattr(_client_cache, "client", None)
+    key = settings.youtube_api_key
+    if client is None or getattr(_client_cache, "key", None) != key:
+        client = build(
+            "youtube",
+            "v3",
+            developerKey=key,
+            cache_discovery=False,
+        )
+        _client_cache.client = client
+        _client_cache.key = key
+    return client
 
 def get_channel_details(channel_input: str):
 

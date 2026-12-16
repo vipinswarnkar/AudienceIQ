@@ -5,6 +5,7 @@ import { FeatureUnavailable, SectionHeading } from '../components/ui.jsx'
 import { sendChatMessage } from '../services/chatApi.js'
 
 const questions = [
+  'What should I create next?',
   'Suggest 10 video topics based on my niche.',
   'What does my audience appreciate about my content?',
   'Suggest follow-up videos based on my uploads.',
@@ -13,6 +14,14 @@ const questions = [
   'Give me differentiated video ideas for my target audience.',
   'What improvements can I make to my content?',
 ]
+
+const BASIS_LABELS = {
+  audience_demand: 'Explicit audience request',
+  audience_preference: 'Audience preference',
+  content_continuation: 'Continues your uploads',
+  competitor_inspired: 'Competitor-inspired',
+  niche_based: 'Niche-based creative idea',
+}
 
 export default function ChatPage() {
   const { mode, datasetId } = useWorkspace()
@@ -64,6 +73,7 @@ export default function ChatPage() {
           role: 'assistant',
           content: result.data.answer,
           recommendations: result.data.recommendations || [],
+          warnings: result.data.warnings || [],
         },
       ])
       return
@@ -103,11 +113,13 @@ export default function ChatPage() {
             <div className={`chat-message ${message.role}`} key={index}>
               <div className="message-meta">{message.role === 'assistant' ? (mode === 'demo' ? 'AudienceIQ demo' : 'AudienceIQ live') : 'You'}{message.role === 'assistant' && <button type="button" aria-label="Copy response" onClick={() => navigator.clipboard?.writeText(message.content)}><Copy size={14} /></button>}</div>
               <p>{message.content}</p>
+              {message.warnings?.map((warning) => <small className="chat-warning" key={warning}>{warning}</small>)}
               {message.recommendations?.length > 0 && (
                 <div className="recommendation-list">
                   {message.recommendations.map((item, recommendationIndex) => (
                     <article className="recommendation-card" key={`${item.title}-${recommendationIndex}`}>
-                      <span className={`recommendation-basis ${item.basis}`}>{item.basis.replaceAll('_', ' ')}</span>
+                      <span className={`recommendation-basis ${item.basis}`}>{BASIS_LABELS[item.basis] || item.basis.replaceAll('_', ' ')}</span>
+                      {item.generated_by === 'template' && <span className="recommendation-basis template-note">Template idea (AI unavailable)</span>}
                       <h4>{item.title}</h4>
                       <p>{item.description}</p>
                       <small>{item.format} · {item.why_it_fits}</small>

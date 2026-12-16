@@ -1,0 +1,109 @@
+# AudienceIQ Milestone Progress
+
+Each milestone is developed on a feature branch, tested, and reviewed before
+the next one starts.
+
+| Milestone | Status |
+|---|---|
+| 1. Application reliability | Completed, awaiting review |
+| 2. Reliable and meaningful data collection | Not started |
+| 3. Channel DNA | Not started |
+| 4. Audience emotion and signal intelligence | Not started |
+| 5. Emotion-to-content opportunity engine | Not started |
+| 6. RAG assistant upgrade | Not started |
+| 7. Product-focused frontend | Not started |
+| 8. Content brief generator | Not started |
+| 9. Testing and evaluation | Not started |
+| 10. Documentation and final delivery | Not started |
+
+## Milestone 1: Application reliability
+
+Branch: `milestone-1-reliability`
+
+### Root causes found
+
+| Symptom | Root cause |
+|---|---|
+| The assistant gives no ideas when comments contain no requests | `route_query_intent` checked for statistics first, and that check matched any question containing "comments", "views" or "likes". "Suggest video ideas based on my comments" was answered with comment counts. "What do my viewers want next?" went to evidence-only mode, which replies "no requests found". |
+| Ideas sometimes disappear even when the model answers | Recommendations were parsed with `json.loads` on the raw reply. Replies wrapped in markdown code fences failed to parse silently, and the raw JSON was shown instead. |
+| Free model returns 404 "no longer available" | The model was read from one setting with no fallback. LangChain retried the 404 twice and the error ended the whole analysis, because niche detection runs before comment collection. |
+| Analysis takes too long | Comments were fetched one video at a time (about 25 videos and 50+ requests run back to back). Recent uploads for up to 15 competitor candidates were also fetched one at a time. The embedding model loaded only when indexing started. |
+| Collected data lost on failure | Results were saved only after every stage succeeded. If embedding or the LLM failed, all YouTube data (and quota) was lost. A job that finished after the timeout fired was also thrown away. |
+| Progress is not meaningful | Only a text message was stored, updated three times per run. |
+| Duplicate jobs | Every "Start analysis" click created a new background job, even for a channel that was already running. |
+| Jobs stuck as "running" after restart | Threads die with the process, but the records stayed `running` until the 15-minute timeout. |
+| Frontend cannot reach backend by default | README and `.env.example` use port 8001, but `apiClient.js` and the Vite proxy defaulted to 8000. |
+| Standard preset sends wrong limits | The Analyze page started with 3 competitor videos while the Standard preset is 5. |
+| History is slow and loses entries | The list endpoint loaded every comment of every analysis to count rows, and returned all comments for 20 analyses. `history.slice(20)` dropped the newest 20 entries instead of keeping them. |
+| Comment quality filter shows wrong counts | The "eligible/noise/spam" filter ran in the browser on a single 10-item page. |
+| CI failing on `main` | Tests opened `./data/audienceiq.db`, which does not exist on a clean checkout. |
+
+### Changes
+
+**LLM layer** (`app/services/llm_service.py`, `app/core/config.py`)
+- Any OpenAI-compatible provider via `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. No model id is hardcoded.
+- `LLM_FALLBACK_MODELS` sets which models are tried, in order, when a model is retired (404 or "no longer available"), rate limited, timing out or erroring. Only listed models are ever used, so nothing switches to a paid model unless you configure it.
+- Errors are classified as `model_unavailable`, `rate_limited`, `timeout`, `network`, `authentication`, `provider_error`, `invalid_response` or `not_configured`. Bounded retries (`LLM_MAX_RETRIES`) with exponential backoff, for transient errors only.
+- Structured output: JSON is extracted from fenced or chatty replies, and an invalid reply gets one repair retry.
+- `GET /health/llm` and `python check_llm_connection.py` test every configured model and report latency and error kind.
+
+**Pipeline** (`audience_analysis_service.py`, `channel_analysis_service.py`, `niche_service.py`)
+- If niche detection fails, a keyword-based niche from video titles is used instead (labeled `source: heuristic_fallback`), so collection and competitor discovery still run.
+- The pipeline is split into `collect_audience_data` (uses YouTube quota) and `process_collected_data` (no quota). Collected data is checkpointed to SQLite before preprocessing and indexing.
+- `POST /api/analyses/{id}/retry` re-runs only the AI stages (niche detection, preprocessing, indexing) from stored data.
+- Stage-level progress (`stage`, `progress` 0-100, `failed_stage`, `error_message`, `retryable`) is stored and returned by the status endpoint. Comment collection reports progress per video.
+- The embedding model loads in a background thread while YouTube requests run.
+
+**Performance** (`comment_service.py`, `competitor_service.py`, `youtube_service.py`)
+- Comments are fetched with bounded concurrency (`YOUTUBE_MAX_WORKERS`, default 8). Results merge in video order, so output stays deterministic. A quota error cancels the remaining work; other per-video errors become warnings.
+- Competitor uploads and competitor comments are fetched concurrently.
+- YouTube clients are cached per thread instead of rebuilt for every request.
+- Simulated benchmark (25 videos, 0.8 s of mocked API latency each): 20.0 s sequential vs 3.2 s with 8 workers. This is a synthetic measurement; real timing depends on network and quota and has not been measured yet.
+
+**Jobs and API** (`app/api/analyses.py`, `app/main.py`, `analysis_database.py`)
+- Duplicate prevention: starting an analysis for a channel that is already pending or running returns the existing job (`reused_existing_job: true`). Handles and URLs are normalized, and the check runs under a lock.
+- On startup, jobs left running by a previous process are marked failed. They are retryable when collected data was checkpointed.
+- A job that finishes after the heartbeat timeout fired keeps its results instead of discarding them.
+- The heartbeat timeout message names the last stage.
+- History list uses `COUNT(*)`, defers comment columns and omits comment payloads.
+- The comments endpoint supports `quality=eligible|noise|spam`.
+- CORS origins are configurable (`CORS_ORIGINS`).
+- New columns are added to existing SQLite databases automatically.
+
+**RAG** (`rag_service.py`, `schemas/rag.py`)
+- Intent routing checks for idea requests first. "What should I create next?", "Suggest video ideas based on my comments" and "Give me ideas that would get more views" now produce ideas. "What has my audience requested?" still requires real request evidence.
+- Recommendation fallback chain: explicit request, then preference, then continuation of your uploads, then competitor-inspired, then niche-based creative idea. An idea claiming a demand or preference basis without a cited supporting comment is relabeled, not dropped.
+- If the model is unavailable or returns nothing usable, deterministic template ideas are built from the channel's uploads, a competitor topic and niche keywords. They are labeled `generated_by: "template"` and the response `status` is `degraded`.
+- The answer states when no explicit requests were found and that creative suggestions are not proven demand.
+
+**Frontend**
+- API base URL and Vite proxy now default to `http://127.0.0.1:8001`, matching the backend docs.
+- Analyze page: progress bar, stage chips, tolerance for brief polling failures, the real error message, and a "Retry failed stages" button for retryable jobs.
+- Standard preset sends 5 videos per competitor.
+- Chat shows readable basis labels, a "Template idea" badge, and response warnings.
+- Comment explorer quality filter runs on the server.
+- History keeps the newest 20 entries.
+
+**Tests and CI**
+- `tests/conftest.py` gives tests a temporary SQLite database and Chroma directory. This fixes the CI failure on `main` and keeps tests away from real data.
+- `tests/test_reliability_milestone1.py` adds 41 tests covering error classification, bounded retries, model fallback, no fallback on auth errors, fenced JSON, repair retry, the LLM health endpoint, keyword niche fallback, intent routing, relabeling unsupported demand, template ideas during an LLM outage, parallel collection order, quota abort, partial video failure, checkpointing, failure-then-retry, rejected retries, duplicate and concurrent duplicate jobs, restart recovery, history payload size and the server-side quality filter.
+
+### Test results
+
+- Backend: 122 tests. 121 passed locally. The remaining test (`test_phase4.py::test_combined_comment_deduplication`) loads the real embedding model from Hugging Face, which this development sandbox cannot reach. It needs to pass in GitHub Actions.
+- Frontend: `npm run build` succeeds. `npm run lint` reports 0 errors and 10 warnings, all in files this milestone did not change.
+
+### Remaining limitations
+
+- No real-channel smoke test has been run: no YouTube or LLM credentials were available.
+- Jobs still run as threads in the API process. Restart recovery and retry make this safe for an MVP, but it is not a durable queue.
+- Per-video collection statistics (requested vs collected, disabled comments) are part of Milestone 2.
+- The comments endpoint still loads the analysis's comment JSON and filters it in Python. A dedicated comments table is planned for Milestone 2.
+
+### Files modified
+
+Backend: `app/api/analyses.py`, `app/core/config.py`, `app/database/analysis_database.py`, `app/main.py`, `app/schemas/analysis.py`, `app/schemas/rag.py`, `app/services/audience_analysis_service.py`, `app/services/channel_analysis_service.py`, `app/services/comment_service.py`, `app/services/competitor_service.py`, `app/services/llm_service.py`, `app/services/niche_service.py`, `app/services/rag_service.py`, `app/services/youtube_service.py`, `check_llm_connection.py`, `.env.example`, `tests/conftest.py`, `tests/test_reliability_milestone1.py`, `tests/test_audience_pipeline_indexing.py`, `tests/test_phase4.py`.
+
+Frontend: `vite.config.js`, `src/services/apiClient.js`, `src/services/analysisApi.js`, `src/pages/AnalyzePage.jsx`, `src/pages/ChatPage.jsx`, `src/pages/CommentExplorerPage.jsx`, `src/context/WorkspaceContext.jsx`, `src/index.css`.
+
+Docs: `README.md`, `docs/milestones.md`.

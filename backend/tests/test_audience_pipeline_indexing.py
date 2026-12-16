@@ -19,7 +19,7 @@ def test_explicit_dataset_id_is_preserved(monkeypatch):
     monkeypatch.setattr(
         audience_service,
         "analyze_channel",
-        lambda channel_input, max_videos: own_analysis,
+        lambda channel_input, max_videos, **kwargs: own_analysis,
     )
     monkeypatch.setattr(
         audience_service,
@@ -91,7 +91,7 @@ def test_model_or_indexing_failure_is_surface(monkeypatch):
     monkeypatch.setattr(
         audience_service,
         "analyze_channel",
-        lambda channel_input, max_videos: own_analysis,
+        lambda channel_input, max_videos, **kwargs: own_analysis,
     )
     monkeypatch.setattr(
         audience_service,
