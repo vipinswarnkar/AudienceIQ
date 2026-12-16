@@ -4,10 +4,20 @@ import { Bar, BarChart, CartesianGrid, Pie, PieChart, ResponsiveContainer, Toolt
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { MetricCard, SectionHeading, EmptyState } from '../components/ui.jsx'
 import { demoOpportunities } from '../data/demo/workspace.js'
+import CollectionCoverage from '../components/CollectionCoverage.jsx'
+import { ChannelDnaPanel, BasisBadge, Limitations } from '../components/intelligence.jsx'
+import { useInsights, humanize } from '../components/intelligenceData.js'
 
 export default function OverviewPage() {
   const navigate = useNavigate()
   const { mode, currentAnalysis, statistics, processedComments, competitors } = useWorkspace()
+  const { insights } = useInsights()
+  const live = mode === 'live' ? insights : null
+  const signals = live?.audience_signals || {}
+  const topEmotions = Object.entries(signals.distributions?.all?.emotions?.counts || {})
+    .filter(([name]) => !['unknown', 'appreciation'].includes(name)).slice(0, 3)
+  const emotionDenominator = signals.distributions?.all?.emotions?.denominator || 0
+  const opportunityList = live?.opportunities?.opportunities || []
 
   if (mode === 'live' && !currentAnalysis) {
     return (
@@ -50,8 +60,8 @@ export default function OverviewPage() {
         <MetricCard icon={Users} label="Competitors analyzed" value={mode === 'demo' ? (statistics?.competitors_analyzed ?? competitors.length) : (statistics?.competitor_count ?? competitors.length)} detail="Selected competitors" />
         <MetricCard icon={Video} label="Videos analyzed" value={statistics?.videos_analyzed ?? statistics?.own_videos_analyzed ?? 'Unavailable'} detail="Own and competitor videos" unavailable={mode === 'live' && statistics?.videos_analyzed == null} />
         <MetricCard icon={Target} label="Embedding eligible" value={(mode === 'demo' ? (statistics?.embedding_eligible_comments ?? 238) : (statistics?.eligible_comments ?? 0)).toLocaleString()} detail="Prepared for retrieval" />
-        <MetricCard icon={BarChart3} label="Audience sentiment" value="Unavailable" detail="Requires later backend analysis" unavailable />
-        <MetricCard icon={SparkleIcon} label="Content opportunities" value={mode === 'demo' ? '2' : 'Unavailable'} detail={mode === 'demo' ? 'Synthetic examples' : 'Requires later backend analysis'} unavailable={mode === 'live'} />
+        <MetricCard icon={BarChart3} label="Audience themes" value={mode === 'demo' ? 'Unavailable' : (signals.theme_count ?? 'Unavailable')} detail={mode === 'demo' ? 'Run a live analysis' : 'Groups of similar comments'} unavailable={mode === 'demo' || signals.theme_count == null} />
+        <MetricCard icon={SparkleIcon} label="Content opportunities" value={mode === 'demo' ? '2' : (opportunityList.length || 'Unavailable')} detail={mode === 'demo' ? 'Synthetic examples' : 'Evidence-labeled ideas'} unavailable={mode === 'live' && !opportunityList.length} />
       </div>
 
       <div className="dashboard-grid two-thirds">
@@ -108,6 +118,49 @@ export default function OverviewPage() {
           </div>
         </article>
       </div>
+
+      {live && (
+        <>
+          {live.collection && Object.keys(live.collection).length > 0 && <CollectionCoverage collection={live.collection} />}
+          {live.channel_dna?.verified && (
+            <article className="panel">
+              <SectionHeading eyebrow="Channel DNA" title="What this channel is about" description="Verified facts come from public YouTube data. Inferred traits are estimates." />
+              <ChannelDnaPanel dna={live.channel_dna} />
+            </article>
+          )}
+          <div className="dashboard-grid equal">
+            <article className="panel">
+              <SectionHeading eyebrow="Audience signals" title="Strongest expressed emotions" description="Excludes plain appreciation, which is common everywhere." />
+              {topEmotions.length ? (
+                <div className="evidence-list">{topEmotions.map(([name, count]) => (
+                  <div key={name}><b className="capitalize">{humanize(name)}</b><p>{count} of {emotionDenominator} usable comments (rule-based)</p></div>
+                ))}</div>
+              ) : <p className="muted-note">No strong emotional signal beyond general appreciation.</p>}
+              <button type="button" className="link-button" onClick={() => navigate('/app/audience')}>Open audience insights →</button>
+            </article>
+            <article className="panel">
+              <SectionHeading eyebrow="Content opportunities" title="Top ideas" />
+              {opportunityList.length ? (<>
+                <div className="evidence-list">
+                  {opportunityList.slice(0, 4).map((item) => (
+                    <div key={item.opportunity_id}>
+                      <b>{item.suggested_title}</b>
+                      <p><BasisBadge basis={item.evidence_basis} label={item.evidence_basis_label} />{item.supporting_comment_count ? ` ${item.supporting_comment_count} supporting comments` : ''}</p>
+                    </div>
+                  ))}
+                </div>
+                <button type="button" className="link-button" onClick={() => navigate('/app/opportunities')}>Open content opportunities →</button>
+              </>) : <p className="muted-note">No opportunities stored for this analysis yet.</p>}
+            </article>
+          </div>
+          {(signals.limitations || live.opportunities?.limitations) && (
+            <article className="panel">
+              <SectionHeading eyebrow="Read with care" title="Limitations" />
+              <Limitations items={[...(signals.limitations || []), ...(live.channel_dna?.limitations || [])]} />
+            </article>
+          )}
+        </>
+      )}
 
       {mode === 'demo' && (
         <article className="panel">

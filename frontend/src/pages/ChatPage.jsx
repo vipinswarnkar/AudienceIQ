@@ -3,20 +3,22 @@ import { Copy, Send, SlidersHorizontal } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { FeatureUnavailable, SectionHeading } from '../components/ui.jsx'
 import { sendChatMessage } from '../services/chatApi.js'
+import { BriefView } from '../components/intelligence.jsx'
 
 const questions = [
+  'What emotions do my viewers express most?',
+  'What is my audience really interested in?',
   'What should I create next?',
-  'Suggest 10 video topics based on my niche.',
-  'What does my audience appreciate about my content?',
-  'Suggest follow-up videos based on my uploads.',
-  'What topics are my competitors covering?',
-  'Suggest content ideas even if viewers have not requested them.',
-  'Give me differentiated video ideas for my target audience.',
-  'What improvements can I make to my content?',
+  'Which ideas are backed by explicit audience requests?',
+  'What do competitor audiences care about that mine does not?',
+  'Suggest content ideas based on my niche even if viewers have not asked.',
+  'Turn the strongest audience feeling into a video idea.',
+  'Make the O1 brief funnier.',
 ]
 
 const BASIS_LABELS = {
   audience_demand: 'Explicit audience request',
+  inferred_interest: 'Inferred audience interest',
   audience_preference: 'Audience preference',
   content_continuation: 'Continues your uploads',
   competitor_inspired: 'Competitor-inspired',
@@ -71,9 +73,10 @@ export default function ChatPage() {
         ...items,
         {
           role: 'assistant',
-          content: result.data.answer,
+          content: result.data.brief ? `Updated the brief for ${result.data.brief.opportunity_id} (version ${result.data.brief.version}).` : result.data.answer,
           recommendations: result.data.recommendations || [],
           warnings: result.data.warnings || [],
+          brief: result.data.brief || null,
         },
       ])
       return
@@ -114,6 +117,7 @@ export default function ChatPage() {
               <div className="message-meta">{message.role === 'assistant' ? (mode === 'demo' ? 'AudienceIQ demo' : 'AudienceIQ live') : 'You'}{message.role === 'assistant' && <button type="button" aria-label="Copy response" onClick={() => navigator.clipboard?.writeText(message.content)}><Copy size={14} /></button>}</div>
               <p>{message.content}</p>
               {message.warnings?.map((warning) => <small className="chat-warning" key={warning}>{warning}</small>)}
+              {message.brief && <BriefView brief={message.brief} />}
               {message.recommendations?.length > 0 && (
                 <div className="recommendation-list">
                   {message.recommendations.map((item, recommendationIndex) => (

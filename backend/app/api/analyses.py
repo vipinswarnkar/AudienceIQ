@@ -23,6 +23,9 @@ from app.services.audience_analysis_service import (
     retry_ai_stages,
     run_audience_analysis,
 )
+from app.schemas.rag import BriefRefineRequest
+from app.services.brief_service import BriefNotFoundError, generate_brief, refine_brief
+from app.services.llm_service import LLMError
 from app.services.youtube_service import extract_channel_identifier
 
 
@@ -32,7 +35,7 @@ jobs_lock = threading.Lock()
 
 ACTIVE_STATUSES = {"pending", "running"}
 # Stages after which collected YouTube data is stored and can be reprocessed.
-RETRYABLE_STAGES = {"preprocessing", "indexing", "interrupted"}
+RETRYABLE_STAGES = {"preprocessing", "indexing", "intelligence", "interrupted"}
 
 
 def normalize_channel_key(channel_input: str) -> str:
@@ -163,6 +166,9 @@ def record_to_response(
         failed_stage=record.failed_stage,
         error_message=record.error_message,
         retryable=is_retryable(record),
+        channel_dna=record.channel_dna or {},
+        audience_signals=(record.audience_signals or {}) if include_comments else {},
+        opportunities=(record.opportunities or {}) if include_comments else {},
         created_at=utc_string(record.created_at),
         updated_at=utc_string(record.updated_at),
     )
@@ -207,6 +213,9 @@ def _save_result(analysis_id: str, result: dict[str, Any]) -> None:
         record.preprocessing_statistics = result.get("preprocessing_statistics") or {}
         record.indexing_statistics = result.get("indexing_statistics") or {}
         record.warnings = result.get("warnings") or []
+        for field in ("channel_dna", "audience_signals", "opportunities"):
+            if field in result:
+                setattr(record, field, result.get(field))
         record.error_message = None
         record.updated_at = datetime.now(timezone.utc)
         session.commit()
@@ -623,3 +632,60 @@ def get_analysis_statistics(analysis_id: str) -> dict[str, Any]:
             ).get("praise_distribution", {}),
             "collection": (record.statistics or {}).get("collection", {}),
         }
+
+
+@router.get("/{analysis_id}/insights")
+def get_analysis_insights(analysis_id: str) -> dict[str, Any]:
+    """Channel DNA, audience signals and content opportunities."""
+    with AnalysisSessionLocal() as session:
+        record = session.get(AnalysisRecord, analysis_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Analysis not found")
+        return {
+            "analysis_id": record.analysis_id,
+            "dataset_id": record.dataset_id,
+            "status": record.status,
+            "channel_dna": record.channel_dna or {},
+            "audience_signals": record.audience_signals or {},
+            "opportunities": record.opportunities or {},
+            "content_briefs": record.content_briefs or {},
+            "collection": (record.statistics or {}).get("collection", {}),
+        }
+
+
+@router.post("/{analysis_id}/opportunities/{opportunity_id}/brief")
+def create_content_brief(
+    analysis_id: str,
+    opportunity_id: str,
+    regenerate: bool = False,
+) -> dict[str, Any]:
+    try:
+        return generate_brief(analysis_id, opportunity_id, regenerate=regenerate)
+    except BriefNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{analysis_id}/opportunities/{opportunity_id}/brief")
+def read_content_brief(analysis_id: str, opportunity_id: str) -> dict[str, Any]:
+    with AnalysisSessionLocal() as session:
+        record = session.get(AnalysisRecord, analysis_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Analysis not found")
+        brief = (record.content_briefs or {}).get(opportunity_id)
+    if brief is None:
+        raise HTTPException(status_code=404, detail="No brief generated for this opportunity yet")
+    return brief
+
+
+@router.post("/{analysis_id}/opportunities/{opportunity_id}/brief/refine")
+def refine_content_brief(
+    analysis_id: str,
+    opportunity_id: str,
+    request: BriefRefineRequest,
+) -> dict[str, Any]:
+    try:
+        return refine_brief(analysis_id, opportunity_id, request.instruction)
+    except BriefNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=503, detail=f"The AI model is unavailable ({exc.kind}).") from exc

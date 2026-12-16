@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { demoOpportunities } from '../data/demo/workspace.js'
 import { SectionHeading, FeatureUnavailable } from '../components/ui.jsx'
+import { OpportunityCard, Limitations, IntelligenceUnavailable } from '../components/intelligence.jsx'
+import { useInsights, OPPORTUNITY_BASIS_LABELS } from '../components/intelligenceData.js'
 
 export default function OpportunitiesPage() {
   const { mode } = useWorkspace()
@@ -13,17 +15,7 @@ export default function OpportunitiesPage() {
     ? [...demoOpportunities].sort((a, b) => b.ownDemand - a.ownDemand)
     : [...demoOpportunities], [sort])
 
-  if (mode === 'live') {
-    return (
-      <div className="page-stack">
-        <SectionHeading eyebrow="Live workspace" title="Content Opportunities" />
-        <FeatureUnavailable
-          title="Opportunity scoring not yet available"
-          description="The planned backend should provide opportunity scores and supporting evidence after audience clustering and gap analysis are implemented."
-        />
-      </div>
-    )
-  }
+  if (mode === 'live') return <LiveOpportunities />
 
   return (
     <div className="page-stack">
@@ -55,6 +47,52 @@ export default function OpportunitiesPage() {
           </article>
         ))}
       </div>
+    </div>
+  )
+}
+
+function LiveOpportunities() {
+  const { analysisId } = useWorkspace()
+  const { insights, error, reload } = useInsights()
+  const [basis, setBasis] = useState('all')
+  const data = insights?.opportunities || {}
+  const items = data.opportunities || []
+  const briefs = insights?.content_briefs || {}
+
+  if (error && !items.length) {
+    return <div className="page-stack"><SectionHeading eyebrow="Live workspace" title="Content Opportunities" /><FeatureUnavailable title="Could not load opportunities" description={error} onRetry={reload} /></div>
+  }
+  if (!data.version) {
+    return <div className="page-stack"><SectionHeading eyebrow="Live workspace" title="Content Opportunities" /><IntelligenceUnavailable /></div>
+  }
+  const bases = [...new Set(items.map((o) => o.evidence_basis))]
+  const visible = basis === 'all' ? items : items.filter((o) => o.evidence_basis === basis)
+
+  return (
+    <div className="page-stack">
+      <SectionHeading
+        eyebrow="Live workspace"
+        title="Content Opportunities"
+        description="Audience feelings turned into video ideas. Every idea is labeled with what it is based on; only explicit demand means viewers asked for it."
+        action={
+          <select className="filter-select" value={basis} onChange={(e) => setBasis(e.target.value)} aria-label="Filter by evidence basis">
+            <option value="all">All evidence types</option>
+            {bases.map((b) => <option key={b} value={b}>{OPPORTUNITY_BASIS_LABELS[b] || b}</option>)}
+          </select>
+        }
+      />
+      {!data.has_explicit_demand && (
+        <div className="info-banner">No comment in this analysis explicitly asked for a video, so ideas come from inferred interests, preferences, your uploads, competitors and your niche.</div>
+      )}
+      <div className="opportunity-grid">
+        {visible.map((item) => (
+          <OpportunityCard key={item.opportunity_id} opportunity={item} analysisId={analysisId} initialBrief={briefs[item.opportunity_id]} />
+        ))}
+      </div>
+      <article className="panel">
+        <SectionHeading eyebrow="Transparent ranking" title="How ideas are ordered" description={data.ranking_method} />
+        <Limitations items={data.limitations} />
+      </article>
     </div>
   )
 }

@@ -6,15 +6,128 @@ the next one starts.
 | Milestone | Status |
 |---|---|
 | 1. Application reliability | Completed (merged in PR #1) |
-| 2. Reliable and meaningful data collection | Completed, awaiting review |
-| 3. Channel DNA | Not started |
-| 4. Audience emotion and signal intelligence | Not started |
-| 5. Emotion-to-content opportunity engine | Not started |
-| 6. RAG assistant upgrade | Not started |
-| 7. Product-focused frontend | Not started |
-| 8. Content brief generator | Not started |
-| 9. Testing and evaluation | Not started |
-| 10. Documentation and final delivery | Not started |
+| 2. Reliable and meaningful data collection | Completed (merged in PR #2) |
+| 3. Channel DNA | Completed, in review (PR #3) |
+| 4. Audience emotion and signal intelligence | Completed, in review (PR #3) |
+| 5. Emotion-to-content opportunity engine | Completed, in review (PR #3) |
+| 6. RAG assistant upgrade | Completed, in review (PR #3) |
+| 7. Product-focused frontend | Completed, in review (PR #3) |
+| 8. Content brief generator | Completed, in review (PR #3) |
+| 9. Testing and evaluation | Completed, in review (PR #3) |
+| 10. Documentation and final delivery | Completed, in review (PR #3) |
+
+Milestones 3 to 10 were built together on `milestones-3-10-intelligence`,
+one commit per milestone, at the owner's request.
+
+## Milestones 3–10: from comments to content opportunities
+
+Product goal: convert audience feelings into content opportunities, while
+never presenting a creative idea as proven demand.
+
+### Milestone 3: Channel DNA (`channel_dna_service.py`)
+- Splits **verified** facts (public counts, cadence, performance relative to the
+  channel's own median) from **inferred** traits (niche, style, language, audience
+  hypotheses). Recurring topics, formats and series come from deterministic rules
+  on titles, descriptions and durations; one optional AI call adds style and
+  audience hypotheses and is labeled with the model that produced it.
+- "Above typical" means at least 1.5x the median views of the analyzed uploads,
+  never a comparison with YouTube as a whole.
+- Stored on the analysis as `channel_dna`. Tests: `test_channel_dna_milestone3.py`.
+
+### Milestone 4: Audience emotion and signal intelligence (`audience_signal_service.py`)
+- Every usable comment gets rule-based emotion and intent labels from a
+  multilingual lexicon (English, Hindi, Hinglish, emoji). Twelve emotions,
+  thirteen intents. Distributions are reported for all, own and competitor
+  comments with the denominator.
+- Comments are grouped into themes with agglomerative clustering on the
+  embeddings already stored in Chroma (re-embedded only if missing; rule-based
+  grouping if no model is available).
+- The AI names themes from up to five representative comments each, in batches
+  of eight themes per call, so cost does not grow with comment count.
+- Each theme keeps its supporting comment IDs, video IDs, own/competitor split,
+  cohesion and representative comments. Tests: `test_audience_signals_milestone4.py`.
+
+### Milestone 5: Emotion-to-content opportunity engine (`opportunity_service.py`)
+- Evidence basis is assigned **by code from the evidence**, never by the AI:
+  explicit audience demand, inferred audience interest, audience preference,
+  content continuation, competitor-inspired, niche-based creative suggestion.
+  Generic praise is not evidence for any topic.
+- The AI writes only creative fields (title, angle, hook). Counts, IDs and the
+  basis are filled in by code. Titles too close to a competitor title are
+  replaced; ideas too close to an existing upload are kept but ranked last.
+- Ranking is transparent and stored with each idea. No virality scores or view
+  predictions. Template ideas are used if the model fails, and say so.
+- Tests: `test_opportunities_milestone5.py`.
+
+### Milestone 6: RAG assistant upgrade (`rag_service.py`)
+- New `audience_insight` intent for questions about feelings and interests.
+- Channel DNA, theme summaries and stored opportunities are added to the
+  assistant's context; representative theme comments become citable evidence.
+- Emotion questions are answered from stored distributions with denominators.
+- New `inferred_interest` recommendation basis, which must cite a specific comment.
+- If the model fails, stored opportunities are returned before generic templates.
+- Tests: `test_rag_upgrade_milestone6.py`.
+
+### Milestone 7: Product-focused frontend
+- Overview: coverage, Channel DNA, strongest emotions, top ideas, limitations.
+- Audience Insights: emotion and intent distributions with denominators and
+  own/competitor filter, theme cards with representative comments and links.
+- Content Opportunities: evidence-labeled cards, supporting comments, source
+  videos, Generate brief, Regenerate and Refine.
+- Competitors: shared themes and competitor-only themes for differentiation.
+- Chat: new suggested questions and brief display. Demo mode stays labeled as synthetic.
+- Checked with a seeded local analysis and screenshots; no console errors.
+
+### Milestone 8: Content brief generator (`brief_service.py`)
+- One AI call per brief: three titles, concept, audience hypothesis, emotional
+  connection, hook, structure, key points, thumbnail concept, differentiation.
+- Supporting evidence is attached by code. Briefs are versioned; "Make the O2
+  brief funnier" in chat or the Refine box creates a new version.
+- Template brief if the model fails, labeled as such.
+- Endpoints: `GET /api/analyses/{id}/insights`,
+  `POST|GET /api/analyses/{id}/opportunities/{opp}/brief`,
+  `POST /api/analyses/{id}/opportunities/{opp}/brief/refine`.
+- Tests: `test_content_brief_milestone8.py`.
+
+### Milestone 9: Testing and evaluation
+- 60 hand-written, hand-labeled comments and `evaluate_audience_signals.py`.
+- Measured: emotions macro-F1 **0.83**, intents macro-F1 **0.76**; every
+  opportunity cites real comment IDs with matching counts.
+- Error analysis and what is not measured yet: [evaluation.md](evaluation.md).
+- CI guard: `test_evaluation_milestone9.py`.
+
+### Milestone 10: Documentation
+- README rewritten around the product; [architecture.md](architecture.md) with
+  the pipeline diagram, data model and design decisions; [interview-notes.md](interview-notes.md).
+
+### Test results
+- Backend: 213 passed locally, 1 deselected (`test_phase4.py::test_combined_comment_deduplication`
+  downloads the embedding model from Hugging Face, which this sandbox cannot
+  reach; it runs in GitHub Actions).
+- Frontend: `npm run build` succeeds; `npm run lint` has 0 errors and the same
+  10 warnings as before, all in files these milestones did not change.
+
+### Remaining limitations
+- No real-channel run yet (no YouTube or AI credentials in the build sandbox).
+  The first real analysis is the most important next check.
+- Rule-based labels miss sarcasm and keyword-free comments (see evaluation.md).
+- Analyses created before this version have no themes or opportunities until
+  they are retried or re-run.
+- The three-way recommendation comparison is designed but not run.
+
+### Files added or changed
+Backend: `app/services/channel_dna_service.py`, `audience_signal_service.py`,
+`opportunity_service.py`, `brief_service.py` (new); `audience_analysis_service.py`,
+`rag_service.py`, `api/analyses.py`, `schemas/analysis.py`, `schemas/rag.py`,
+`database/analysis_database.py`, `core/config.py`; `evaluate_audience_signals.py`;
+tests for each milestone and `tests/evaluation/audience_signals_eval.json`.
+
+Frontend: `components/intelligence.jsx`, `components/intelligenceData.js` (new);
+`pages/OverviewPage.jsx`, `AudienceInsightsPage.jsx`, `OpportunitiesPage.jsx`,
+`CompetitorsPage.jsx`, `ChatPage.jsx`; `services/analysisApi.js`; `index.css`.
+
+Docs: `README.md`, `docs/architecture.md`, `docs/evaluation.md`,
+`docs/interview-notes.md`, `docs/milestones.md`; `backend/.env.example`.
 
 ## Milestone 2: Reliable and meaningful data collection
 

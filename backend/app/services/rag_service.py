@@ -16,6 +16,13 @@ from app.services.llm_service import (
     invoke_llm,
     invoke_structured,
 )
+from app.services.brief_service import (
+    BriefNotFoundError,
+    analysis_id_for_dataset,
+    brief_to_text,
+    parse_brief_request,
+    refine_brief,
+)
 from app.services.retrieval_service import retrieve_knowledge
 from app.services.video_index_service import (
     get_videos_collection,
@@ -85,6 +92,8 @@ def retrieve_evidence(
     if intent == "audience_evidence":
         source_type = "own"
         include_videos = False
+    elif intent == "audience_insight":
+        include_videos = False
     elif intent == "competitor_analysis":
         source_type = "competitor"
     if filters and filters.get("source_type") in {"own", "competitor"}:
@@ -109,6 +118,8 @@ _IDEA_REQUEST_PATTERN = re.compile(
     r"what (?:to|can i|could i) (?:make|create|cover|post|upload) next|"
     r"next (?:video|topic|upload|episode)|follow[- ]?up videos?|"
     r"topics? (?:to|i should|worth) (?:make|cover|explore)|"
+    r"should i (?:explore|make|create|cover|try)|underexplored|under-explored|"
+    r"content based on|turn .{0,40} into|opportunit(?:y|ies)|"
     r"(?:want|like) to see next|what (?:do|would) (?:my )?"
     r"(?:viewers|audience|subscribers) (?:want|like|enjoy) next)\b",
     re.IGNORECASE,
@@ -117,6 +128,15 @@ _NUMERICAL_PATTERN = re.compile(
     r"\b(how many|how much|number of|count|total|average|statistics?|"
     r"percentage|percent|ratio|most (?:viewed|liked|commented)|"
     r"least (?:viewed|liked|commented))\b",
+    re.IGNORECASE,
+)
+
+
+_INSIGHT_PATTERN = re.compile(
+    r"\b(emotion\w*|feel(?:ings?)?|connect(?:s|ed)? with|relate|relatable|experiences?|"
+    r"frustrat\w*|pain points?|complain\w*|nostalgi\w*|themes?|sentiment|mood|"
+    r"what (?:do|does) (?:my )?(?:viewers|audience|subscribers) (?:love|enjoy|like|hate|feel|care about)|"
+    r"confus\w*|curious|questions? (?:do|does) (?:my )?(?:viewers|audience) ask)\b",
     re.IGNORECASE,
 )
 
@@ -139,6 +159,10 @@ def route_query_intent(question: str) -> str:
         return "competitor_analysis"
     if idea_request:
         return "content_recommendation"
+    if _INSIGHT_PATTERN.search(lowered) and not re.search(
+        r"\b(requested|request|asked for)\b", lowered
+    ):
+        return "audience_insight"
     if re.search(
         r"\b(audience|viewers?|comments?)\b.*\b(requested|request|appreciate|"
         r"prefer|feedback|asked|want)\b",
@@ -170,6 +194,10 @@ def load_analysis_context(dataset_id: str) -> dict[str, Any]:
             "competitors": record.competitors or [],
             "raw_comments": record.raw_comments or record.processed_comments or [],
             "statistics": record.statistics or {},
+            "channel_dna": record.channel_dna or {},
+            "audience_signals": record.audience_signals or {},
+            "opportunities": record.opportunities or {},
+            "content_briefs": record.content_briefs or {},
         }
 
 
@@ -226,6 +254,7 @@ def build_channel_context(analysis: dict[str, Any]) -> str:
             f"published={video.get('published_at', 'unknown')} | "
             f"url={video.get('url', '')}"
         )
+    lines.extend(intelligence_context_lines(analysis))
     lines.append("Discovered competitors:")
     for competitor in competitors[:5]:
         lines.append(
@@ -239,7 +268,130 @@ def build_channel_context(analysis: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def intelligence_context_lines(analysis: dict[str, Any]) -> list[str]:
+    """Channel DNA, audience themes and opportunities as prompt context.
+
+    Counts here are computed by AudienceIQ, so the model can quote them.
+    """
+    lines: list[str] = []
+    dna = analysis.get("channel_dna") or {}
+    inferred = dna.get("inferred") or {}
+    if inferred:
+        formats = (inferred.get("content_formats") or {}).get("distribution") or {}
+        lines.append("CHANNEL DNA (metadata-based inference):")
+        lines.append(f"- Creator style: {inferred.get('creator_style')}")
+        lines.append(f"- Recurring topics: {', '.join(t['topic'] for t in inferred.get('recurring_topics') or [])}")
+        lines.append(f"- Formats: {', '.join(f'{k}={v}' for k, v in list(formats.items())[:6])}")
+        lines.append(f"- Series: {', '.join(s['series'] for s in inferred.get('content_series') or [])}")
+        lines.append(f"- Audience hypotheses: {'; '.join(inferred.get('target_audience_hypotheses') or [])}")
+        top = dna.get("top_performing_videos") or []
+        if top:
+            lines.append(
+                "- Above-typical analyzed uploads: "
+                + "; ".join(f"{v['title']} ({v['views_vs_median']}x median views)" for v in top[:3])
+            )
+    signals = analysis.get("audience_signals") or {}
+    if signals.get("themes"):
+        lines.append(
+            f"AUDIENCE THEMES ({signals.get('theme_count')} themes from "
+            f"{signals.get('analyzed_comment_count')} analyzed comments; counts computed by AudienceIQ):"
+        )
+        for theme in signals["themes"][:8]:
+            lines.append(
+                f"- {theme['theme_id']}: {theme.get('title')} | emotion={theme.get('expressed_emotion')} | "
+                f"intent={theme.get('audience_intent')} | interest={theme.get('underlying_interest')} | "
+                f"{theme['supporting_comment_count']} comments, {theme['distinct_video_count']} videos, "
+                f"source={theme['source_type']}"
+            )
+        emotions = ((signals.get("distributions") or {}).get("all") or {}).get("emotions") or {}
+        if emotions.get("counts"):
+            lines.append(
+                f"- Rule-based emotion counts (denominator {emotions['denominator']} comments, multi-label): "
+                + ", ".join(f"{k}={v}" for k, v in list(emotions["counts"].items())[:8])
+            )
+    opportunities = (analysis.get("opportunities") or {}).get("opportunities") or []
+    if opportunities:
+        lines.append("PRECOMPUTED CONTENT OPPORTUNITIES (evidence basis fixed by AudienceIQ):")
+        for item in opportunities[:8]:
+            lines.append(
+                f"- {item['opportunity_id']}: {item['suggested_title']} | basis={item['evidence_basis']} | "
+                f"signal={item['audience_signal']} | supporting comments={item['supporting_comment_count']}"
+            )
+    return lines
+
+
+def theme_evidence(analysis: dict[str, Any], start_index: int, existing_ids: set[str], limit: int = 8) -> list[dict[str, Any]]:
+    """Representative theme comments as citable evidence."""
+    evidence: list[dict[str, Any]] = []
+    for theme in ((analysis.get("audience_signals") or {}).get("themes") or []):
+        for comment in theme.get("representative_comments") or []:
+            if len(evidence) >= limit:
+                return evidence
+            if comment.get("comment_id") in existing_ids:
+                continue
+            existing_ids.add(comment.get("comment_id"))
+            evidence.append({
+                "evidence_id": f"C{start_index + len(evidence)}",
+                "record_id": f"theme:{theme['theme_id']}:{comment.get('comment_id')}",
+                "comment_id": comment.get("comment_id"),
+                "original_text": str(comment.get("text") or ""),
+                "document_type": f"{comment.get('source_type') or 'own'}_comment",
+                "channel_name": comment.get("channel_name"),
+                "video_title": comment.get("video_title"),
+                "video_id": comment.get("video_id"),
+                "video_url": None,
+                "comment_url": comment.get("comment_url"),
+                "source_type": comment.get("source_type"),
+                "like_count": comment.get("like_count"),
+                "theme_id": theme["theme_id"],
+                "theme_emotion": theme.get("expressed_emotion"),
+                "cosine_similarity": 0.0,
+                "cosine_distance": 1.0,
+                "rank": start_index + len(evidence),
+            })
+        if len(evidence) >= limit:
+            break
+    return evidence
+
+
+_LABEL_WORDS = {
+    "nostalgia": ("nostalgi",), "relatability": ("relat",), "curiosity": ("curio",),
+    "frustration": ("frustrat",), "confusion": ("confus",), "amusement": ("amus", "funny", "laugh"),
+    "excitement": ("excit",), "disappointment": ("disappoint",), "inspiration": ("inspir",),
+    "aspiration": ("aspir",), "appreciation": ("apprecia",), "emotional_relief": ("relief",),
+    "explicit_content_request": ("request",), "question": ("question",),
+    "complaint": ("complain",), "pain_point": ("pain point",),
+}
+
+
+def emotion_statistic_answer(question: str, analysis: dict[str, Any]) -> str | None:
+    """Answer "how many comments express X" from stored distributions."""
+    lowered = question.casefold()
+    distributions = ((analysis.get("audience_signals") or {}).get("distributions") or {})
+    if not distributions:
+        return None
+    scope = "competitor" if "competitor" in lowered else "own" if re.search(r"\bmy\b|\bown\b", lowered) else "all"
+    for label, stems in _LABEL_WORDS.items():
+        if any(stem in lowered for stem in stems):
+            group = "intents" if label in {"explicit_content_request", "question", "complaint", "pain_point"} else "emotions"
+            data = (distributions.get(scope) or {}).get(group) or {}
+            denominator = data.get("denominator", 0)
+            count = (data.get("counts") or {}).get(label, 0)
+            share = f"{100 * count / denominator:.1f}%" if denominator else "n/a"
+            scope_text = {"all": "all analyzed", "own": "your channel's", "competitor": "competitor"}[scope]
+            return (
+                f"{count} of {denominator} {scope_text} comments ({share}) were labeled "
+                f"{label.replace('_', ' ')} by AudienceIQ's rule-based labeler. Labels are "
+                "interpretations of comment text, a comment can carry several labels, and the "
+                "sample does not represent the whole audience."
+            )
+    return None
+
+
 def build_numerical_answer(question: str, analysis: dict[str, Any]) -> str:
+    emotion_answer = emotion_statistic_answer(question, analysis)
+    if emotion_answer:
+        return emotion_answer
     lowered = question.casefold()
     channel = analysis.get("channel") or {}
     videos = analysis.get("own_videos") or []
@@ -462,6 +614,14 @@ def build_rag_prompt(
             "If explicit requests are absent from this sample, say so plainly. Do not treat "
             "generic praise as a specific topic request."
         )
+    elif intent == "audience_insight":
+        instruction = (
+            "Explain what the audience expresses (emotions, experiences, frustrations, interests) "
+            "using the AUDIENCE THEMES section and the retrieved comments. Quote counts only from "
+            "the themes section. Cite representative comments with their [C#] ids. Describe emotions "
+            "as interpretations of what comments express, not as people's actual feelings, and "
+            "separate own-channel themes from competitor themes."
+        )
     elif intent == "content_recommendation":
         instruction = (
             "Generate 5 to 8 personalized content ideas. Explicit viewer requests are "
@@ -469,7 +629,11 @@ def build_rag_prompt(
             "the other bases (preference, continuation, competitor, niche) and never "
             "return an empty list. Do not repeat an existing upload title unless the idea "
             "is clearly a follow-up or new variation. "
+            "Prefer the PRECOMPUTED CONTENT OPPORTUNITIES when they fit the question, adapting them "
+            "rather than copying them. "
             "Use this evidence hierarchy: audience_demand for explicit requests; "
+            "inferred_interest for ideas drawn from expressed emotions, experiences or questions "
+            "in cited comments (not requests); "
             "audience_preference for appreciation-supported extensions; content_continuation "
             "for the creator's existing uploads; competitor_inspired for differentiated "
             "directions based on competitor metadata/comments; niche_based for ideas grounded "
@@ -477,7 +641,7 @@ def build_rag_prompt(
             "request or claim weak praise is demand. "
             "Return only valid JSON with an object containing a 'recommendations' array. "
             "Each item must contain title, topic, format, description, why_it_fits, basis "
-            "(one of those five values), evidence_references (array of valid [C#] values or "
+            "(one of those six values), evidence_references (array of valid [C#] values or "
             "empty), hook (string or empty), differentiation_angle, evidence_limitations. "
             "Do not include scores or confidence percentages."
         )
@@ -570,6 +734,27 @@ def generate_answer(
     return invoke_llm(prompt, llm=llm).text
 
 
+def _refine_brief_from_chat(question: str, dataset_id: str, opportunity_id: str, llm=None) -> dict[str, Any]:
+    base = {
+        "citations": [], "retrieved_evidence": [], "retrieved_count": 0,
+        "warnings": [], "intent": "brief_refinement", "recommendations": [],
+    }
+    analysis_id = analysis_id_for_dataset(dataset_id)
+    try:
+        if analysis_id is None:
+            raise BriefNotFoundError("Analysis not found")
+        entry = refine_brief(analysis_id, opportunity_id, question, llm=llm)
+    except BriefNotFoundError as error:
+        return {**base, "answer": f"{error}. Open Content Opportunities to see valid IDs.", "status": "insufficient_evidence"}
+    brief = entry["current"]
+    return {
+        **base,
+        "answer": "Updated the brief.\n" + brief_to_text(brief),
+        "status": "completed",
+        "brief": brief,
+    }
+
+
 def run_rag(
     question: str,
     dataset_id: str,
@@ -583,6 +768,9 @@ def run_rag(
         question,
         history or [],
     )
+    brief_opportunity = parse_brief_request(question)
+    if brief_opportunity:
+        return _refine_brief_from_chat(question, dataset_id, brief_opportunity, llm)
     intent = route_query_intent(rewritten_question)
     analysis = load_analysis_context(dataset_id)
     if intent == "numerical":
@@ -605,6 +793,12 @@ def run_rag(
         intent=intent,
     )
     evidence = add_evidence_ids(retrieval)
+    if intent in {"audience_insight", "content_recommendation", "channel_strategy", "general"}:
+        evidence.extend(theme_evidence(
+            analysis,
+            start_index=len(evidence) + 1,
+            existing_ids={item.get("comment_id") for item in evidence if item.get("comment_id")},
+        ))
 
     warnings = list(retrieval.get("warnings") or [])
     if not evidence and intent in {"audience_evidence", "competitor_analysis"}:
@@ -665,6 +859,7 @@ def run_rag(
 
 RECOMMENDATION_BASES = (
     "audience_demand",
+    "inferred_interest",
     "audience_preference",
     "content_continuation",
     "competitor_inspired",
@@ -672,6 +867,7 @@ RECOMMENDATION_BASES = (
 )
 BASIS_LABELS = {
     "audience_demand": "explicit audience requests",
+    "inferred_interest": "interests inferred from what viewers express",
     "audience_preference": "what viewers appreciate",
     "content_continuation": "your existing uploads",
     "competitor_inspired": "competitor videos",
@@ -705,6 +901,13 @@ def validate_recommendations(
     """
     basis_evidence = recommendation_evidence_types(evidence, analysis)
     basis_evidence["niche_based"] = {"available"}
+    # An inferred interest must cite a comment that is not generic praise.
+    basis_evidence["inferred_interest"] = {
+        f"[{item['evidence_id']}]"
+        for item in evidence
+        if str(item.get("document_type") or "").endswith("comment")
+        and item.get("praise_type") != "generic_praise"
+    }
     fallback_order = (
         "audience_preference",
         "content_continuation",
@@ -728,7 +931,7 @@ def validate_recommendations(
         supporting_ids = basis_evidence[basis]
         has_supporting_signal = (
             bool(supporting_ids & set(references))
-            if basis in {"audience_demand", "audience_preference"}
+            if basis in {"audience_demand", "audience_preference", "inferred_interest"}
             else bool(supporting_ids)
         )
         if not has_supporting_signal:
@@ -849,6 +1052,42 @@ def template_recommendations(analysis: dict[str, Any]) -> list[dict[str, Any]]:
     return ideas
 
 
+OPPORTUNITY_TO_RECOMMENDATION_BASIS = {
+    "explicit_audience_demand": "audience_demand",
+    "inferred_audience_interest": "inferred_interest",
+    "audience_preference": "audience_preference",
+    "content_continuation": "content_continuation",
+    "competitor_inspired": "competitor_inspired",
+    "niche_based_creative_suggestion": "niche_based",
+}
+
+
+def stored_opportunity_recommendations(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reuse the opportunities computed during analysis when the model is
+    unavailable at chat time. Their bases and counts were set
+    programmatically, so they stay grounded."""
+    recommendations = []
+    for item in ((analysis.get("opportunities") or {}).get("opportunities") or [])[:8]:
+        count = item.get("supporting_comment_count") or 0
+        recommendations.append({
+            "title": item.get("suggested_title", ""),
+            "topic": item.get("topic", ""),
+            "format": item.get("content_format", ""),
+            "description": item.get("why_appeals", ""),
+            "why_it_fits": (
+                f"{item.get('why_fits_creator', '')} Signal: {item.get('audience_signal')}"
+                + (f" ({count} supporting comments)." if count else ".")
+            ).strip(),
+            "basis": OPPORTUNITY_TO_RECOMMENDATION_BASIS.get(item.get("evidence_basis"), "niche_based"),
+            "evidence_references": [],
+            "hook": item.get("opening_hook", ""),
+            "differentiation_angle": item.get("differentiation_angle", ""),
+            "evidence_limitations": item.get("evidence_limitations", ""),
+            "generated_by": "llm" if str(item.get("generated_by", "")).startswith("llm") else "template",
+        })
+    return recommendations
+
+
 def recommendation_summary(recommendations: list[dict[str, Any]]) -> str:
     counts: dict[str, int] = {}
     for item in recommendations:
@@ -894,6 +1133,8 @@ def _run_recommendations(
             "template-based ideas from your channel data are shown instead."
         )
         status = "degraded"
+    if not recommendations:
+        recommendations = stored_opportunity_recommendations(analysis)
     if not recommendations:
         recommendations = template_recommendations(analysis)
         if status == "completed":
