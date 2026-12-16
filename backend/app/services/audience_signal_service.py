@@ -194,6 +194,9 @@ def _keywords(texts: list[str], limit: int = 4) -> list[str]:
         "have", "but", "not", "all", "can", "its", "it's", "just", "video", "bhai",
         "hai", "very", "really", "what", "from", "they", "she", "him", "her", "his",
         "one", "out", "about", "who", "how", "why", "when", "been", "will", "would",
+        # request filler words, so "please make a video on X" is named after X
+        "make", "please", "plz", "pls", "part", "next", "more", "videos", "on", "do", "does",
+        "always", "every", "same", "here", "during", "those", "these", "there", "then",
     }
     counts = Counter()
     for text in texts:

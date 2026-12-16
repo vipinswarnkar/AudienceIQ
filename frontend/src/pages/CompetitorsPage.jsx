@@ -1,9 +1,18 @@
 import { ExternalLink } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { SectionHeading, FeatureUnavailable } from '../components/ui.jsx'
+import { ThemeCard, BasisBadge } from '../components/intelligence.jsx'
+import { useInsights } from '../components/intelligenceData.js'
 
 export default function CompetitorsPage() {
   const { mode, competitors, selectedChannel, processedComments } = useWorkspace()
+  const { insights } = useInsights()
+  const themes = mode === 'live' ? (insights?.audience_signals?.themes || []) : []
+  const sharedThemes = themes.filter((t) => t.source_type === 'both')
+  const competitorThemes = themes.filter((t) => t.source_type === 'competitor')
+  const competitorIdeas = mode === 'live'
+    ? (insights?.opportunities?.opportunities || []).filter((o) => o.evidence_basis === 'competitor_inspired')
+    : []
   if (mode === 'live' && competitors.length === 0) {
     return (
       <div className="page-stack">
@@ -52,6 +61,23 @@ export default function CompetitorsPage() {
           </article>
         ))}
       </div>
+      {mode === 'live' && themes.length > 0 && (
+        <>
+          <article className="panel">
+            <SectionHeading eyebrow="Shared interests" title="Themes in both your and competitor audiences" description="Comments from both sides land in the same theme." />
+            {sharedThemes.length ? <div className="theme-grid">{sharedThemes.map((t) => <ThemeCard key={t.theme_id} theme={t} />)}</div> : <p className="muted-note">No theme mixes comments from both audiences in this analysis.</p>}
+          </article>
+          <article className="panel">
+            <SectionHeading eyebrow="Differentiation" title="What competitor audiences talk about that yours does not" description="Themes found only in competitor comments. Cover them in your own voice rather than copying titles." />
+            {competitorThemes.length ? <div className="theme-grid">{competitorThemes.map((t) => <ThemeCard key={t.theme_id} theme={t} />)}</div> : <p className="muted-note">No competitor-only themes were found.</p>}
+            {competitorIdeas.length > 0 && (
+              <div className="evidence-list">{competitorIdeas.map((o) => (
+                <div key={o.opportunity_id}><BasisBadge basis={o.evidence_basis} label={o.evidence_basis_label} /> <b>{o.suggested_title}</b><p>{o.differentiation_angle}</p></div>
+              ))}</div>
+            )}
+          </article>
+        </>
+      )}
       {mode === 'demo' && (
         <article className="panel">
           <SectionHeading eyebrow="Synthetic comparison" title="Channel comparison" />

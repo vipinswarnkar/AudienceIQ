@@ -115,6 +115,8 @@ def template_brief(opportunity: dict) -> dict:
     title = opportunity.get("suggested_title") or "Untitled idea"
     topic = opportunity.get("topic") or title
     emotion = opportunity.get("expressed_emotion")
+    if emotion in ("unknown", "ambiguous"):
+        emotion = None
     return {
         "titles": [title, f"{topic}: the honest version", f"What nobody tells you about {topic}"],
         "core_concept": f"A {opportunity.get('content_format') or 'video'} about {topic}.",

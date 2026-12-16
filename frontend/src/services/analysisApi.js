@@ -104,3 +104,38 @@ export async function getAnalysisStatistics(analysisId, signal) {
     return { data: null, error: normalizeApiError(error) }
   }
 }
+
+export async function getInsights(analysisId, signal) {
+  try {
+    const response = await apiClient.get(`/api/analyses/${analysisId}/insights`, { signal })
+    return { data: response.data, error: null }
+  } catch (error) {
+    return { data: null, error: normalizeApiError(error) }
+  }
+}
+
+export async function generateBrief(analysisId, opportunityId, { regenerate = false } = {}, signal) {
+  try {
+    const response = await apiClient.post(
+      `/api/analyses/${analysisId}/opportunities/${opportunityId}/brief`,
+      null,
+      { params: { regenerate: regenerate || undefined }, signal, timeout: 120000 },
+    )
+    return { data: response.data, error: null }
+  } catch (error) {
+    return { data: null, error: normalizeApiError(error) }
+  }
+}
+
+export async function refineBrief(analysisId, opportunityId, instruction, signal) {
+  try {
+    const response = await apiClient.post(
+      `/api/analyses/${analysisId}/opportunities/${opportunityId}/brief/refine`,
+      { instruction },
+      { signal, timeout: 120000 },
+    )
+    return { data: response.data, error: null }
+  } catch (error) {
+    return { data: null, error: normalizeApiError(error) }
+  }
+}
