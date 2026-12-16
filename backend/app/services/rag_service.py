@@ -388,6 +388,157 @@ def emotion_statistic_answer(question: str, analysis: dict[str, Any]) -> str | N
     return None
 
 
+_EXPLICIT_IDEAS_PATTERN = re.compile(
+    r"\b(ideas?|opportunit\w*|topics?|videos?)\b.{0,40}\b(backed|supported|based|asked)\b.{0,40}\b(explicit|requests?|demand)"
+    r"|\bexplicit (?:audience )?(?:requests?|demand)\b.{0,30}\b(ideas?|opportunit\w*)",
+    re.IGNORECASE,
+)
+_EMOTION_OVERVIEW_PATTERN = re.compile(
+    r"\b(which|what)\b.{0,30}\b(emotions?|feelings?)\b.{0,40}\b(most|top|common|express\w*|show|feel)\b"
+    r"|\b(top|main|strongest|common) (?:audience )?(emotions?|feelings?)\b",
+    re.IGNORECASE,
+)
+_INTEREST_PATTERN = re.compile(
+    r"\b(audience|viewers?|subscribers?)\b.{0,30}\b(interested in|interests?|care about)\b",
+    re.IGNORECASE,
+)
+_COMPETITOR_GAP_PATTERN = re.compile(
+    r"\bcompetitors?'?\b.{0,40}\b(audiences?|viewers?)\b.{0,40}\b(care|talk|interested|want|like)\b.{0,40}"
+    r"\b(mine|my audience|my viewers|does not|doesn't|do not|don't)\b",
+    re.IGNORECASE,
+)
+
+
+def _theme_name(theme: dict[str, Any]) -> str:
+    return theme.get("title") or ", ".join((theme.get("keywords") or [])[:3]) or theme.get("theme_id", "theme")
+
+
+def _stored_result(answer: str, intent: str, analysis: dict[str, Any], themes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Wrap a stored-data answer with the representative comments of the themes it names."""
+    subset = {**analysis, "audience_signals": {"themes": themes}}
+    evidence = theme_evidence(subset, start_index=1, existing_ids=set(), limit=6)
+    if evidence:
+        answer += "\n\nExample comments: " + " ".join(f"[{item['evidence_id']}]" for item in evidence)
+    answer, citations = validate_citations(answer, evidence)
+    return {
+        "answer": answer,
+        "citations": citations,
+        "retrieved_evidence": evidence,
+        "retrieved_count": len(evidence),
+        "warnings": [],
+        "status": "completed",
+        "intent": intent,
+        "recommendations": [],
+    }
+
+
+def stored_intelligence_answer(question: str, analysis: dict[str, Any]) -> dict[str, Any] | None:
+    """Answer common audience questions instantly from the stored analysis.
+
+    These questions are fully answered by numbers and themes computed during
+    the analysis, so they need neither retrieval nor the AI model. This keeps
+    them fast and still working when the model is slow or unavailable.
+    """
+    signals = analysis.get("audience_signals") or {}
+    themes = signals.get("themes") or []
+    opportunities = (analysis.get("opportunities") or {}).get("opportunities") or []
+    lowered = question.casefold()
+
+    if _EXPLICIT_IDEAS_PATTERN.search(lowered) and opportunities:
+        explicit = [o for o in opportunities if o.get("evidence_basis") == "explicit_audience_demand"]
+        if explicit:
+            lines = [
+                f"- {o['opportunity_id']}: {o.get('suggested_title')} "
+                f"({o.get('supporting_comment_count', 0)} supporting comments)"
+                for o in explicit
+            ]
+            answer = "These ideas are backed by comments that explicitly ask for content:\n" + "\n".join(lines)
+            linked = [t for t in themes if t.get("theme_id") in {o.get("theme_id") for o in explicit}]
+        else:
+            others = [o for o in opportunities if o.get("is_observed_demand")][:3] or opportunities[:3]
+            lines = [f"- {o['opportunity_id']}: {o.get('suggested_title')} ({o.get('evidence_basis_label')})" for o in others]
+            answer = (
+                "No idea in this analysis is backed by an explicit request: no group of collected "
+                "comments asked for a specific video. The strongest evidence-based ideas are:\n"
+                + "\n".join(lines)
+            )
+            linked = [t for t in themes if t.get("theme_id") in {o.get("theme_id") for o in others}]
+        return _stored_result(answer, "audience_evidence", analysis, linked)
+
+    if _COMPETITOR_GAP_PATTERN.search(lowered) and themes:
+        gaps = [t for t in themes if t.get("source_type") == "competitor"]
+        if not gaps:
+            answer = (
+                "No theme was found only in competitor comments: what competitor audiences discuss also "
+                "appears among your own comments in this sample."
+            )
+            return _stored_result(answer, "competitor_analysis", analysis, [])
+        lines = [
+            f"- {_theme_name(t)} ({t.get('supporting_comment_count', 0)} competitor comments"
+            + (f", mostly {t['expressed_emotion'].replace('_', ' ')}" if t.get("expressed_emotion") not in (None, "unknown") else "")
+            + ")"
+            for t in gaps[:5]
+        ]
+        answer = "Themes found in competitor comments but not in yours:\n" + "\n".join(lines)
+        return _stored_result(answer, "competitor_analysis", analysis, gaps[:3])
+
+    if _IDEA_REQUEST_PATTERN.search(lowered) or not signals:
+        return None
+
+    if _EMOTION_OVERVIEW_PATTERN.search(lowered):
+        scope = "competitor" if "competitor" in lowered else "own" if re.search(r"\b(my|own)\b", lowered) else "all"
+        distributions = signals.get("distributions") or {}
+        data = (distributions.get(scope) or {}).get("emotions") or {}
+        if not data.get("denominator"):
+            scope = "all"
+            data = (distributions.get("all") or {}).get("emotions") or {}
+        denominator = data.get("denominator") or 0
+        counts = [(k, v) for k, v in (data.get("counts") or {}).items() if k != "unknown"]
+        if not denominator or not counts:
+            return None
+        lines = [f"- {k.replace('_', ' ')}: {v} of {denominator} comments ({100 * v / denominator:.0f}%)" for k, v in counts[:5]]
+        top = [k for k, _ in counts[:3]]
+        scope_text = {"all": "all analyzed", "own": "your channel's", "competitor": "competitor"}[scope]
+        answer = (
+            f"Most expressed emotions in {scope_text} comments (rule-based labels; a comment can carry several):\n"
+            + "\n".join(lines)
+            + "\nThese are interpretations of comment text, not a survey of the whole audience."
+        )
+        linked = [t for t in themes if t.get("expressed_emotion") in top][:3]
+        return _stored_result(answer, "audience_insight", analysis, linked)
+
+    if _INTEREST_PATTERN.search(lowered) and themes:
+        ranked = [t for t in themes if t.get("audience_intent") != "generic_appreciation"][:5]
+        if not ranked:
+            return None
+        lines = [
+            f"- {_theme_name(t)}: {t.get('underlying_interest') or ', '.join(t.get('keywords') or [])} "
+            f"({t.get('supporting_comment_count', 0)} comments)"
+            for t in ranked
+        ]
+        answer = (
+            "Your audience's main interests, from the largest comment themes:\n" + "\n".join(lines)
+            + "\nInterests are inferred from what viewers write, not stated preferences."
+        )
+        return _stored_result(answer, "audience_insight", analysis, ranked[:3])
+    return None
+
+
+def theme_summary_fallback(analysis: dict[str, Any], intent: str) -> dict[str, Any] | None:
+    """When the model fails, summarize the largest stored themes instead of erroring."""
+    themes = ((analysis.get("audience_signals") or {}).get("themes") or [])[:5]
+    if not themes:
+        return None
+    lines = [
+        f"- {_theme_name(t)} ({t.get('supporting_comment_count', 0)} comments"
+        + (f", {t['expressed_emotion'].replace('_', ' ')}" if t.get("expressed_emotion") not in (None, "unknown") else "")
+        + ")"
+        for t in themes
+    ]
+    answer = "The largest themes in the collected comments are:\n" + "\n".join(lines)
+    return _stored_result(answer, intent, analysis, themes[:3])
+
+
 def build_numerical_answer(question: str, analysis: dict[str, Any]) -> str:
     emotion_answer = emotion_statistic_answer(question, analysis)
     if emotion_answer:
@@ -773,6 +924,9 @@ def run_rag(
         return _refine_brief_from_chat(question, dataset_id, brief_opportunity, llm)
     intent = route_query_intent(rewritten_question)
     analysis = load_analysis_context(dataset_id)
+    stored = stored_intelligence_answer(rewritten_question, analysis)
+    if stored:
+        return stored
     if intent == "numerical":
         return {
             "answer": build_numerical_answer(rewritten_question, analysis),
@@ -837,13 +991,24 @@ def run_rag(
             llm,
         )
 
-    answer = generate_answer(
-        rewritten_question,
-        context,
-        llm=llm,
-        intent=intent,
-        channel_context=channel_context,
-    )
+    try:
+        answer = generate_answer(
+            rewritten_question,
+            context,
+            llm=llm,
+            intent=intent,
+            channel_context=channel_context,
+        )
+    except LLMError as error:
+        fallback = theme_summary_fallback(analysis, intent)
+        if fallback is None:
+            raise
+        fallback["warnings"] = [
+            *warnings,
+            f"The AI model failed ({error.kind}); this summary comes from the stored analysis instead.",
+        ]
+        fallback["status"] = "degraded"
+        return fallback
     answer, citations = validate_citations(answer, evidence)
     return {
         "answer": answer,

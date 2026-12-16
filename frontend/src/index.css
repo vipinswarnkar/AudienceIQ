@@ -357,3 +357,12 @@ html[data-reduced-motion="true"] *::after {
 .limitations-list { margin: 8px 0 0; padding-left: 18px; color: var(--text-muted); font-size: 11px; line-height: 1.6; }
 @media (max-width: 900px) { .theme-grid, .dna-grid { grid-template-columns: 1fr; } .distribution-row { grid-template-columns: 100px 1fr 90px; } }
 .capitalize { text-transform: capitalize; }
+.chat-message p { white-space: pre-line; }
+.chat-message.thinking p { color: var(--text-muted); font-style: italic; }
+.suggested-questions button:disabled { opacity: .45; cursor: not-allowed; }
+.settings-wide { grid-column: 1 / -1; }
+.preset-table td, .preset-table th { text-align: center; }
+.preset-table td:first-child, .preset-table th:first-child { text-align: left; }
+.preset-choice { border: 1px solid var(--border); background: var(--background-secondary); color: var(--text-secondary); border-radius: 999px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
+.preset-choice.active { border-color: var(--primary); color: #c7d2fe; background: rgba(129,140,248,.12); }
+.architecture-row.live b { color: var(--success); background: rgba(52,211,153,.08); }

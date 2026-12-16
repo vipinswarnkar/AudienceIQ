@@ -16,7 +16,8 @@ export async function sendChatMessage(
         filters: filters || {},
         top_k: topK,
       },
-      { signal },
+      // AI answers can take a while on free models (retries, fallback models).
+      { signal, timeout: 180000 },
     )
     return { data: response.data, error: null }
   } catch (error) {

@@ -3,6 +3,15 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field, model_validator
 
 
+# (own videos, competitors, videos per competitor, comments per video)
+ANALYSIS_PRESETS = {
+    "quick": (3, 2, 3, 20),
+    "standard": (10, 3, 5, 50),
+    "deep": (20, 5, 10, 100),
+}
+LIMIT_MAXIMUMS = {"max_videos": 20, "max_competitors": 5, "max_competitor_videos": 10, "max_comments_per_video": 100}
+
+
 class AnalysisCreateRequest(BaseModel):
     channel_url: str = Field(min_length=5)
     preset: str = Field(default="standard", pattern="^(quick|standard|deep)$")
@@ -13,11 +22,7 @@ class AnalysisCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def apply_preset_defaults(self):
-        preset_limits = {
-            "quick": (3, 2, 3, 20),
-            "standard": (10, 3, 5, 50),
-            "deep": (20, 5, 10, 100),
-        }[self.preset]
+        preset_limits = ANALYSIS_PRESETS[self.preset]
         for field_name, default_value in zip(
             (
                 "max_videos",
