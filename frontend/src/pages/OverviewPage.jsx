@@ -140,7 +140,7 @@ export default function OverviewPage() {
             </article>
             <article className="panel">
               <SectionHeading eyebrow="Content opportunities" title="Top ideas" />
-              {opportunityList.length ? (
+              {opportunityList.length ? (<>
                 <div className="evidence-list">
                   {opportunityList.slice(0, 4).map((item) => (
                     <div key={item.opportunity_id}>
@@ -150,7 +150,7 @@ export default function OverviewPage() {
                   ))}
                 </div>
                 <button type="button" className="link-button" onClick={() => navigate('/app/opportunities')}>Open content opportunities →</button>
-              ) : <p className="muted-note">No opportunities stored for this analysis yet.</p>}
+              </>) : <p className="muted-note">No opportunities stored for this analysis yet.</p>}
             </article>
           </div>
           {(signals.limitations || live.opportunities?.limitations) && (
