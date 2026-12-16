@@ -1,42 +1,57 @@
 # AudienceIQ
 
-AudienceIQ is an MVP for analyzing YouTube channels, discovering competitors,
-retrieving audience comments and answering audience questions using grounded
-retrieval-augmented generation.
+**Convert audience feelings into content opportunities.**
 
-## MVP Features
+AudienceIQ reads the public comments on a YouTube channel and its closest
+competitors, works out what viewers feel and care about, and turns that into
+video ideas and ready-to-film briefs. Every idea says what it is based on, so a
+creative suggestion is never passed off as proven audience demand.
 
-- YouTube channel and competitor analysis.
-- Quick, Standard, and Deep collection presets with configurable limits.
-- Relevance- and time-ordered YouTube comment samples with comment-ID deduplication.
-- Multilingual comment preprocessing.
-- Sentence Transformer embeddings.
-- Dataset-scoped ChromaDB indexes for audience comments and video metadata.
-- Intent-routed RAG across comments, own and competitor video metadata, and the channel profile.
-- Structured content recommendations that distinguish audience demand, preferences, content continuation, competitor inspiration, and niche-based ideas.
-- Grounded answers with genuine YouTube comment and video citations.
-- Conversational chat sessions stored in SQLite.
-- Persistent analysis history.
-- React Demo and Live workspaces.
+## What it does
 
-## Architecture
+- **Analyzes a channel** from its URL: uploads, niche, upload cadence and which
+  videos did better than the channel's own median (Channel DNA, with verified
+  facts kept apart from inferred traits).
+- **Finds competitors** by search plus embedding similarity and samples their
+  comments too.
+- **Collects comments fast**: parallel requests, a relevance pass plus a recent
+  pass, a response cache, and per-video coverage reports.
+- **Reads audience feelings**: every comment gets emotion and intent labels
+  (nostalgia, curiosity, frustration, relatability and more) in English, Hindi,
+  Hinglish and emoji; similar comments are grouped into themes that the AI names
+  from a few representative comments.
+- **Suggests content opportunities** labeled as explicit demand, inferred
+  interest, preference, continuation, competitor-inspired or niche-based. Ideas
+  still appear when nobody asked for anything, clearly labeled as creative.
+- **Writes content briefs**: titles, hook, structure, key points, thumbnail and
+  angle, with the supporting comments attached. Refine with "make it funnier".
+- **Answers questions** in a chat grounded in real comments and videos, with citations.
+- **Keeps working when the AI fails**: retries, configured fallback models,
+  labeled template output, and retry of only the failed stages.
+
+## How it works
 
 ```text
-YouTube Data API
-  -> Channel and competitor discovery
-  -> Relevance/recent comment collection
-  -> Comment preprocessing and video metadata preparation
-  -> Cached Sentence Transformer embeddings
-  -> Dataset-scoped comment and video ChromaDB collections
-  -> Deterministic intent routing
-  -> Metadata-scoped retrieval + stored channel profile
-  -> Context construction
-  -> Existing OpenAI-compatible LLM
-  -> Grounded answer or labeled content recommendations
-
-SQLite stores analysis snapshots and chat history.
-React + Vite provides the frontend.
+YouTube Data API ─► niche + competitors ─► comment collection (parallel, cached)
+      │                                            │
+      │                                  checkpoint: raw data saved
+      ▼                                            ▼
+ Channel DNA  ◄──── preprocessing ─► embeddings (ChromaDB, reused)
+      │                                            │
+      │                     rule labels on every comment + clustering into themes
+      │                                            │  AI names themes from samples
+      ▼                                            ▼
+          opportunity engine: evidence basis set by code, AI writes the ideas
+                                   │
+                 Insights UI ◄─────┼─────► content briefs ◄──► RAG chat
 ```
+
+Details, data model and design decisions: [docs/architecture.md](docs/architecture.md).
+Measured label quality: [docs/evaluation.md](docs/evaluation.md).
+Milestone log: [docs/milestones.md](docs/milestones.md).
+
+**Stack:** FastAPI, SQLAlchemy + SQLite, ChromaDB, sentence-transformers,
+scikit-learn, LangChain with any OpenAI-compatible model, React + Vite, Recharts.
 
 ## Setup
 
@@ -89,6 +104,10 @@ frontend environment variables.
 - `GET /api/analyses/{analysis_id}/competitors`
 - `GET /api/analyses/{analysis_id}/comments`
 - `GET /api/analyses/{analysis_id}/statistics`
+- `GET /api/analyses/{analysis_id}/insights` (Channel DNA, audience signals, opportunities, briefs)
+- `POST /api/analyses/{analysis_id}/opportunities/{opportunity_id}/brief` (`?regenerate=true` for a new version)
+- `GET /api/analyses/{analysis_id}/opportunities/{opportunity_id}/brief`
+- `POST /api/analyses/{analysis_id}/opportunities/{opportunity_id}/brief/refine`
 - `POST /api/chat`
 - `GET /api/chat/{session_id}/history`
 
@@ -98,6 +117,7 @@ frontend environment variables.
 cd backend
 python -m pip check
 python -m pytest tests/ -q
+python evaluate_audience_signals.py   # label quality on the hand-labeled set
 
 cd ../frontend
 npm run lint
@@ -112,7 +132,8 @@ npm run build
 - Language detection is heuristic.
 - Retrieved comments are a relevance-ordered sample, not a complete audience survey.
 - Recent and relevance-ordered comments are sampled within the selected limits; actual counts can be lower.
-- Intent routing and demand/preference safeguards use lightweight deterministic rules, not a full sentiment engine.
+- Emotion and intent labels come from rules and miss sarcasm and comments without clear keywords (measured in docs/evaluation.md). Emotions are interpretations of text, not anyone's actual feelings.
+- No private YouTube Analytics (retention, CTR, demographics) and no view predictions; videos are not watched, only titles, descriptions and comments are read.
 - Numerical answers use stored analysis data; audience samples are not population-wide statistics.
 - Live YouTube testing depends on API credentials and quota.
 
@@ -128,8 +149,7 @@ causes found and test results.
 - Content-idea questions always return ideas, labeled by basis. If the model is
   unavailable, labeled template ideas are returned instead.
 
-## Deferred Features
+## Not built (by design or for later)
 
-Semantic clustering, advanced sentiment and intent analysis, content gap engines,
-opportunity scoring, content studio, advanced
-planner persistence, authentication and billing are deferred to Version 2.
+Authentication, billing, a durable job queue, planner persistence, view or
+virality predictions and demographic data.
