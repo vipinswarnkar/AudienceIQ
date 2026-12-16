@@ -18,3 +18,6 @@ def _fast_test_settings(monkeypatch):
     # never wait between LLM retries.
     monkeypatch.setattr(settings, "preload_embedding_model", False)
     monkeypatch.setattr(settings, "llm_retry_backoff_seconds", 0.0)
+    # Fake YouTube clients reuse request parameters across tests, so the
+    # response cache is off unless a test turns it on.
+    monkeypatch.setattr(settings, "youtube_cache_ttl_seconds", 0)

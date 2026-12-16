@@ -291,3 +291,16 @@ html[data-reduced-motion="true"] *::after {
 .retry-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); font-size: 12px; }
 .recommendation-basis.template-note { margin-left: 6px; border-color: rgba(251,191,36,.35); color: #fcd34d; }
 .chat-warning { display: block; margin-top: 6px; color: #fcd34d; font-size: 11px; }
+
+/* Milestone 2: collection coverage */
+.collection-coverage h3 { margin: 0 0 10px; }
+.coverage-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.coverage-stat { border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: grid; gap: 3px; }
+.coverage-stat span { color: var(--text-muted); font-size: 11px; }
+.coverage-stat b { font-size: 18px; }
+.coverage-stat small { color: var(--text-muted); font-size: 10px; }
+.coverage-note { color: var(--text-muted); font-size: 11px; margin: 8px 0; }
+.coverage-video-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.coverage-videos h4 { margin: 0 0 6px; font-size: 12px; }
+.coverage-videos ul { margin: 0; padding-left: 16px; color: var(--text-secondary); font-size: 11px; }
+@media (max-width: 760px) { .coverage-grid, .coverage-video-grid { grid-template-columns: 1fr 1fr; } }

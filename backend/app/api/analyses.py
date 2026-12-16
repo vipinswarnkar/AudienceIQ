@@ -614,5 +614,12 @@ def get_analysis_statistics(analysis_id: str) -> dict[str, Any]:
                 ),
             "top_liked_comments": top_liked,
             "language_detection_note": "Language labels are heuristic and may be imperfect.",
-            "sample_limitations": "Collected comments are a relevance-ordered sample, not a complete audience survey.",
+            "sample_limitations": (
+                "Collected comments are a sample of relevance-ordered and recent "
+                "top-level comments, not a complete audience survey."
+            ),
+            "praise_distribution": (
+                record.preprocessing_statistics or {}
+            ).get("praise_distribution", {}),
+            "collection": (record.statistics or {}).get("collection", {}),
         }

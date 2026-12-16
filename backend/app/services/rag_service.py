@@ -341,7 +341,12 @@ def recommendation_evidence_types(
             text = str(item.get("original_text") or "")
             if demand_pattern.search(text):
                 demand_ids.add(f"[{item['evidence_id']}]")
-            elif appreciation_pattern.search(text):
+            elif (
+                appreciation_pattern.search(text)
+                and item.get("praise_type") != "generic_praise"
+            ):
+                # "Nice video" is generic praise: it says nothing about which
+                # topic to make next, so it cannot support a preference idea.
                 preference_ids.add(f"[{item['evidence_id']}]")
 
     own_video_exists = bool(analysis.get("own_videos")) or any(
@@ -397,6 +402,7 @@ def add_evidence_ids(retrieval: dict[str, Any]) -> list[dict[str, Any]]:
             "comment_count": metadata.get("comment_count"),
             "description": metadata.get("description"),
             "published_at": metadata.get("published_at"),
+            "praise_type": metadata.get("praise_type"),
             "cosine_similarity": result["cosine_similarity"],
             "cosine_distance": result["cosine_distance"],
             "rank": result["rank"],

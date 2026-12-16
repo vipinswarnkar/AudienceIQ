@@ -51,6 +51,8 @@ class ProcessedComment(BaseModel):
     quality_flags: list[str] = Field(default_factory=list)
     embedding_eligible: bool
     truncated: bool = False
+    # "generic_praise", "specific_appreciation" or None (no praise).
+    praise_type: Optional[str] = None
 
 
 class PreprocessingStatistics(BaseModel):
@@ -68,6 +70,7 @@ class PreprocessingStatistics(BaseModel):
     language_distribution: dict[str, int] = Field(default_factory=dict)
     script_distribution: dict[str, int] = Field(default_factory=dict)
     quality_flag_distribution: dict[str, int] = Field(default_factory=dict)
+    praise_distribution: dict[str, int] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
 
 

@@ -345,6 +345,14 @@ def test_explicit_request_question_points_to_idea_question(monkeypatch):
 # ---------------------------------------------------------------- collection
 
 
+def _with_report(fake):
+    def wrapper(video_id, max_comments, warning_callback=None):
+        comments = fake(video_id, max_comments, warning_callback)
+        return comments, {"video_id": video_id, "requested": max_comments,
+                          "collected": len(comments), "status": "ok"}
+    return wrapper
+
+
 def test_parallel_collection_keeps_video_order_and_dedupes(monkeypatch):
     def fake_comments(video_id, max_comments, warning_callback=None):
         # Later videos answer first to prove ordering does not depend on timing.
@@ -354,7 +362,7 @@ def test_parallel_collection_keeps_video_order_and_dedupes(monkeypatch):
             {"comment_id": "shared", "text": "b"},
         ]
 
-    monkeypatch.setattr(comment_service, "get_video_comments", fake_comments)
+    monkeypatch.setattr(comment_service, "get_video_comments_with_report", _with_report(fake_comments))
     progress = []
     comments = comment_service.collect_channel_comments(
         channel={"channel_id": "UC1", "channel_name": "Synthetic"},
@@ -378,7 +386,7 @@ def test_quota_error_stops_parallel_collection(monkeypatch):
             raise _http_error(403, "quotaExceeded")
         return []
 
-    monkeypatch.setattr(comment_service, "get_video_comments", fake_comments)
+    monkeypatch.setattr(comment_service, "get_video_comments_with_report", _with_report(fake_comments))
     with pytest.raises(HttpError):
         comment_service.collect_channel_comments(
             channel={"channel_id": "UC1", "channel_name": "Synthetic"},
@@ -393,7 +401,7 @@ def test_one_failing_video_does_not_stop_collection(monkeypatch):
             raise _http_error(400, "processingFailure")
         return [{"comment_id": f"{video_id}-1", "text": "a"}]
 
-    monkeypatch.setattr(comment_service, "get_video_comments", fake_comments)
+    monkeypatch.setattr(comment_service, "get_video_comments_with_report", _with_report(fake_comments))
     warnings = []
     comments = comment_service.collect_channel_comments(
         channel={"channel_id": "UC1", "channel_name": "Synthetic"},

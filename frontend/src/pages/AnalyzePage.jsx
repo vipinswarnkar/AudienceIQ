@@ -10,6 +10,7 @@ import {
 import StarBorder from '../components/reactbits/StarBorder.jsx'
 import FaultyTerminal from '../components/reactbits/FaultyTerminal.jsx'
 import { SectionHeading } from '../components/ui.jsx'
+import CollectionCoverage from '../components/CollectionCoverage.jsx'
 import { demoNiche } from '../data/demo/workspace.js'
 
 const STAGE_LABELS = {
@@ -267,6 +268,9 @@ export default function AnalyzePage() {
             and {statistics.competitor_count ?? currentAnalysis.competitors?.length ?? 0} competitors.
           </p>
         </article>
+      )}
+      {mode === 'live' && !processing && currentAnalysis?.status === 'completed' && (
+        <CollectionCoverage collection={currentAnalysis.statistics?.collection} />
       )}
       {processing && (
         <div className="processing-panel">

@@ -1,3 +1,5 @@
+import hashlib
+import logging
 from app.database.chroma_client import get_chroma_client
 from app.services.embedding_service import embed_texts
 from app.core.config import settings
@@ -11,6 +13,9 @@ INDEX_SCHEMA_VERSION = "audienceiq-comments-v1"
 
 class IndexingCompatibilityError(RuntimeError):
     pass
+
+
+logger = logging.getLogger(__name__)
 
 
 def get_comments_collection():
@@ -119,6 +124,8 @@ def _record_metadata(comment: dict, dataset_id: str) -> dict:
         "text_hash": comment.get("text_hash"),
         "duplicate_text_count": comment.get("duplicate_text_count"),
         "truncated": bool(comment.get("truncated", False)),
+        "praise_type": comment.get("praise_type"),
+        "embedding_key": embedding_key(comment.get("embedding_text") or ""),
         "embedding_model": settings.embedding_model,
         "index_schema_version": INDEX_SCHEMA_VERSION,
     }
@@ -187,6 +194,43 @@ def get_indexing_stats(dataset_id: str | None = None) -> dict:
     }
 
 
+def embedding_key(text: str) -> str:
+    """Exact-text key used to reuse embeddings across analyses."""
+    return hashlib.sha256(
+        f"{settings.embedding_model}\n{text.strip()}".encode("utf-8")
+    ).hexdigest()
+
+
+def find_reusable_embeddings(collection, keys: list[str]) -> dict[str, list[float]]:
+    """Return stored vectors for texts embedded in earlier analyses.
+
+    Re-analyzing a channel mostly re-collects the same comments, so their
+    vectors are copied instead of recomputed. Only records written with the
+    same embedding model (enforced by the collection metadata check) and the
+    exact same text share a key.
+    """
+    found: dict[str, list[float]] = {}
+    unique_keys = list(dict.fromkeys(keys))
+    for start in range(0, len(unique_keys), 500):
+        batch = unique_keys[start:start + 500]
+        try:
+            records = collection.get(
+                where={"embedding_key": {"$in": batch}},
+                include=["embeddings", "metadatas"],
+            )
+        except Exception as exc:  # noqa: BLE001 - reuse is an optimization
+            logger.warning("Embedding reuse lookup failed: %s", exc)
+            return {}
+        embeddings = records.get("embeddings")
+        if embeddings is None:
+            continue
+        for metadata, vector in zip(records.get("metadatas") or [], embeddings):
+            key = (metadata or {}).get("embedding_key")
+            if key and key not in found and vector is not None:
+                found[key] = list(vector)
+    return found
+
+
 def index_comments(
     comments: list[dict],
     dataset_id: str
@@ -253,7 +297,40 @@ def index_comments(
         comment["embedding_text"].strip()
         for comment in eligible_comments
     ]
-    embeddings = embed_texts(documents)
+    keys = [embedding_key(document) for document in documents]
+    reusable = find_reusable_embeddings(collection, keys) if collection.count() else {}
+    missing_positions = [
+        position for position, key in enumerate(keys) if key not in reusable
+    ]
+    new_embeddings = (
+        embed_texts([documents[position] for position in missing_positions])
+        if missing_positions
+        else None
+    )
+    if new_embeddings is not None and not isinstance(new_embeddings, np.ndarray):
+        new_embeddings = np.asarray(new_embeddings)
+    if new_embeddings is not None:
+        if new_embeddings.ndim != 2:
+            raise RuntimeError("Embeddings must be a two-dimensional array")
+        if new_embeddings.shape[0] != len(missing_positions):
+            raise RuntimeError("Embedding and document counts do not match")
+        if new_embeddings.shape[1] <= 0:
+            raise RuntimeError("Embedding dimension must be greater than zero")
+    dimension = (
+        new_embeddings.shape[1]
+        if new_embeddings is not None and new_embeddings.ndim == 2
+        else len(next(iter(reusable.values())))
+    )
+    embeddings = np.zeros((len(documents), dimension), dtype=np.float32)
+    for position, key in enumerate(keys):
+        if key in reusable:
+            embeddings[position] = reusable[key]
+    if new_embeddings is not None:
+        if new_embeddings.ndim != 2 or new_embeddings.shape[0] != len(missing_positions):
+            raise RuntimeError("Embedding and document counts do not match")
+        for row, position in enumerate(missing_positions):
+            embeddings[position] = new_embeddings[row]
+    reused_count = len(documents) - len(missing_positions)
 
     if not isinstance(embeddings, np.ndarray):
         embeddings = np.asarray(embeddings)
@@ -305,6 +382,7 @@ def index_comments(
         "invalid_records": invalid_records,
         "duplicate_comment_ids": duplicate_comment_ids,
         "indexed_comments": indexed_records,
+        "reused_embeddings": reused_count,
         "skipped_comments": len(comments) - indexed_records,
         "deleted_stale_records": deletion["deleted_records"],
         "dataset_records": len(collection.get(

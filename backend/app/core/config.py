@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     # this many seconds (heartbeat timeout, not total runtime).
     analysis_job_timeout_seconds: int = 900
     youtube_max_workers: int = 8
+    # Hard cap on commentThreads pages per video (1 quota unit each), so
+    # duplicate-heavy sampling cannot spend unbounded quota.
+    max_comment_pages_per_video: int = 6
+    # Reuse YouTube API responses for this long (0 disables the cache).
+    youtube_cache_ttl_seconds: int = 21600
     preload_embedding_model: bool = True
     min_retrieval_similarity: float | None = None
 
