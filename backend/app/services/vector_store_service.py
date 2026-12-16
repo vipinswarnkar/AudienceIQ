@@ -101,6 +101,7 @@ def _record_metadata(comment: dict, dataset_id: str) -> dict:
     raw_metadata = {
         "dataset_id": dataset_id,
         "comment_id": comment.get("comment_id"),
+        "document_type": f"{comment.get('source_type', 'own')}_comment",
         "channel_id": comment.get("channel_id"),
         "channel_name": comment.get("channel_name"),
         "video_id": comment.get("video_id"),
@@ -150,9 +151,13 @@ def delete_comments_dataset(dataset_id: str) -> dict:
             where={"dataset_id": dataset_id},
         )
 
+    from app.services.video_index_service import delete_video_dataset
+
+    deleted_video_records = delete_video_dataset(dataset_id)
     return {
         "dataset_id": dataset_id,
         "deleted_records": deleted_count,
+        "deleted_video_records": deleted_video_records,
         "remaining_collection_records": collection.count(),
     }
 

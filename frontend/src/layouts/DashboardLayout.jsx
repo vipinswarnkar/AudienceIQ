@@ -63,7 +63,20 @@ export default function DashboardLayout() {
         </button>
       </div>
       <nav className="sidebar-nav" aria-label="Dashboard navigation">
-        {groups.map((group) => (
+        {(mode === 'demo'
+          ? groups
+          : groups.map((group) => ({
+              ...group,
+              items: group.items.filter((item) =>
+                ![
+                  '/app/gaps',
+                  '/app/opportunities',
+                  '/app/studio',
+                  '/app/planner',
+                ].includes(item.to)
+              ),
+            })).filter((group) => group.items.length > 0)
+        ).map((group) => (
           <div className="nav-group" key={group.label}>
             {!collapsed && <div className="nav-label">{group.label}</div>}
             {group.items.map((item) => {

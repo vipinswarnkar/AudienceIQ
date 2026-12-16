@@ -21,15 +21,18 @@ export default function OverviewPage() {
   }
 
   const sourceData = [
-    { name: 'Own', comments: statistics?.own_comments || 118 },
-    { name: 'Competitors', comments: statistics?.competitor_comments || 146 },
+    { name: 'Own', comments: mode === 'demo' ? (statistics?.own_comments || 118) : (statistics?.own_audience_comments || 0) },
+    { name: 'Competitors', comments: mode === 'demo' ? (statistics?.competitor_comments || 146) : (statistics?.competitor_audience_comments || 0) },
   ]
-  const languageData = Object.entries(statistics?.language_distribution || { english: 112, hinglish: 84, hindi: 38, unknown: 30 })
+  const languageData = Object.entries(
+    statistics?.language_distribution
+      || (mode === 'demo' ? { english: 112, hinglish: 84, hindi: 38, unknown: 30 } : {}),
+  )
     .map(([name, value]) => ({ name, value }))
   const qualityData = [
-    { name: 'Eligible', value: statistics?.embedding_eligible_comments || statistics?.quality_distribution?.eligible || 238 },
-    { name: 'Noise', value: statistics?.quality_distribution?.noise || 16 },
-    { name: 'Spam', value: statistics?.quality_distribution?.suspected_spam || 10 },
+    { name: 'Eligible', value: mode === 'demo' ? (statistics?.embedding_eligible_comments || statistics?.quality_distribution?.eligible || 238) : (statistics?.eligible_comments || 0) },
+    { name: 'Noise', value: mode === 'demo' ? (statistics?.quality_distribution?.noise || 16) : (statistics?.noise_comments || 0) },
+    { name: 'Spam', value: mode === 'demo' ? (statistics?.quality_distribution?.suspected_spam || 10) : (statistics?.spam_comments || 0) },
   ]
   const colors = ['#818CF8', '#38BDF8', '#34D399', '#94A3B8']
 
@@ -43,10 +46,10 @@ export default function OverviewPage() {
       />
 
       <div className="metrics-grid">
-        <MetricCard icon={MessageCircle} label="Comments collected" value={(statistics?.comments_collected ?? statistics?.total_comments ?? processedComments.length).toLocaleString()} detail="Retained audience records" />
-        <MetricCard icon={Users} label="Competitors analyzed" value={statistics?.competitors_analyzed ?? competitors.length} detail="Selected competitors" />
+        <MetricCard icon={MessageCircle} label="Comments collected" value={(mode === 'demo' ? (statistics?.comments_collected ?? statistics?.total_comments ?? processedComments.length) : (statistics?.total_collected_comments ?? processedComments.length)).toLocaleString()} detail="Retained audience records" />
+        <MetricCard icon={Users} label="Competitors analyzed" value={mode === 'demo' ? (statistics?.competitors_analyzed ?? competitors.length) : (statistics?.competitor_count ?? competitors.length)} detail="Selected competitors" />
         <MetricCard icon={Video} label="Videos analyzed" value={statistics?.videos_analyzed ?? statistics?.own_videos_analyzed ?? 'Unavailable'} detail="Own and competitor videos" unavailable={mode === 'live' && statistics?.videos_analyzed == null} />
-        <MetricCard icon={Target} label="Embedding eligible" value={(statistics?.embedding_eligible_comments ?? 238).toLocaleString()} detail="Prepared in Phase 5" />
+        <MetricCard icon={Target} label="Embedding eligible" value={(mode === 'demo' ? (statistics?.embedding_eligible_comments ?? 238) : (statistics?.eligible_comments ?? 0)).toLocaleString()} detail="Prepared for retrieval" />
         <MetricCard icon={BarChart3} label="Audience sentiment" value="Unavailable" detail="Requires later backend analysis" unavailable />
         <MetricCard icon={SparkleIcon} label="Content opportunities" value={mode === 'demo' ? '2' : 'Unavailable'} detail={mode === 'demo' ? 'Synthetic examples' : 'Requires later backend analysis'} unavailable={mode === 'live'} />
       </div>

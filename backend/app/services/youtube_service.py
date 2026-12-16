@@ -3,7 +3,10 @@ from urllib.parse import urlparse
 from googleapiclient.discovery import build
 from app.core.config import settings
 import json
+import logging
 from googleapiclient.errors import HttpError
+
+logger = logging.getLogger(__name__)
 
 def get_youtube_client():
 
@@ -74,7 +77,7 @@ def extract_channel_identifier(channel_input: str):
     if channel_input.startswith("@"):
         return {
             "type": "handle",
-            "value": channel_input
+            "value": channel_input.lstrip("@").strip()
         }
 
     # Direct YouTube channel ID
@@ -104,7 +107,7 @@ def extract_channel_identifier(channel_input: str):
     if path_parts[0].startswith("@"):
         return {
             "type": "handle",
-            "value": path_parts[0]
+            "value": path_parts[0].lstrip("@").strip()
         }
 
     # Channel ID-based URL
@@ -174,79 +177,95 @@ def get_recent_videos(
     return videos
 def get_video_comments(
     video_id: str,
-    max_comments: int = settings.max_comments_per_video
+    max_comments: int = settings.max_comments_per_video,
+    recent_fraction: float = settings.recent_comment_fraction,
+    warning_callback=None,
 ):
 
     if max_comments <= 0:
         return []
+    if not 0 <= recent_fraction <= 1:
+        raise ValueError("recent_fraction must be between 0 and 1")
 
     youtube = get_youtube_client()
 
     comments = []
-    next_page_token = None
+    seen_comment_ids = set()
+    recent_limit = min(max_comments, round(max_comments * recent_fraction))
+    relevance_limit = max_comments - recent_limit
 
-    while len(comments) < max_comments:
+    for order, order_limit in (
+        ("relevance", relevance_limit),
+        ("time", max_comments),
+    ):
+        next_page_token = None
+        while len(comments) < (order_limit if order == "relevance" else max_comments):
+            remaining = (
+                order_limit - len(comments)
+                if order == "relevance"
+                else max_comments - len(comments)
+            )
+            if remaining <= 0:
+                break
 
-        remaining = max_comments - len(comments)
+            params = {
+                "part": "snippet",
+                "videoId": video_id,
+                "maxResults": min(remaining, 100),
+                "textFormat": "plainText",
+                "order": order,
+            }
+            if next_page_token:
+                params["pageToken"] = next_page_token
 
-        params = {
-            "part": "snippet",
-            "videoId": video_id,
-            "maxResults": min(remaining, 100),
-            "textFormat": "plainText",
-            "order": "relevance"
-        }
-
-        if next_page_token:
-            params["pageToken"] = next_page_token
-
-        try:
-
-            response = youtube.commentThreads().list(
-                **params
-            ).execute(num_retries=2)
-
-        except HttpError as error:
-
-            error_data = json.loads(error.content)
-
-            reasons = [
-                item.get("reason")
-                for item in error_data.get(
-                    "error", {}
-                ).get("errors", [])
-            ]
-
-            if "commentsDisabled" in reasons:
-                import logging
-                logging.getLogger(__name__).warning(
-                    "Comments disabled for video %s", video_id
+            try:
+                response = youtube.commentThreads().list(**params).execute(
+                    num_retries=2
                 )
-                return comments
+            except HttpError as error:
+                try:
+                    error_data = json.loads(error.content.decode("utf-8"))
+                except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+                    error_data = {}
+                reasons = {
+                    item.get("reason")
+                    for item in error_data.get("error", {}).get("errors", [])
+                }
+                if reasons & {"commentsDisabled", "videoNotFound", "videoNotAccessible"}:
+                    logger.warning(
+                        "Could not collect comments for video %s (%s)",
+                        video_id,
+                        ", ".join(sorted(reasons)),
+                    )
+                    if warning_callback:
+                        warning_callback(
+                            f"Comments unavailable for video {video_id}: "
+                            f"{', '.join(sorted(reasons))}."
+                        )
+                    return comments
+                raise
 
-            raise
+            for item in response.get("items", []):
+                top_comment = item["snippet"]["topLevelComment"]
+                snippet = top_comment["snippet"]
+                comment_id = top_comment["id"]
+                if comment_id in seen_comment_ids:
+                    continue
+                seen_comment_ids.add(comment_id)
+                comments.append({
+                    "comment_id": comment_id,
+                    "video_id": video_id,
+                    "text": snippet["textDisplay"],
+                    "like_count": snippet.get("likeCount", 0),
+                    "reply_count": item["snippet"].get("totalReplyCount", 0),
+                    "published_at": snippet["publishedAt"],
+                    "updated_at": snippet["updatedAt"],
+                })
+                if len(comments) >= max_comments:
+                    break
 
-        for item in response.get("items", []):
-
-            top_comment = item["snippet"]["topLevelComment"]
-
-            snippet = top_comment["snippet"]
-
-            comments.append({
-                "comment_id": top_comment["id"],
-                "video_id": video_id,
-                "text": snippet["textDisplay"],
-                "like_count": snippet.get("likeCount", 0),
-                "reply_count": item["snippet"].get(
-                    "totalReplyCount", 0
-                ),
-                "published_at": snippet["publishedAt"],
-                "updated_at": snippet["updatedAt"]
-            })
-
-        next_page_token = response.get("nextPageToken")
-
-        if not next_page_token:
-            break
+            next_page_token = response.get("nextPageToken")
+            if not next_page_token:
+                break
 
     return comments[:max_comments]

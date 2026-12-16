@@ -1,5 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { checkHealth } from '../services/channelApi.js'
+import {
+  getAnalysis,
+  getAnalysisStatistics,
+  listAnalyses,
+} from '../services/analysisApi.js'
 import { demoWorkspace } from '../data/demo/workspace.js'
 
 const WorkspaceContext = createContext(null)
@@ -11,6 +16,8 @@ export function WorkspaceProvider({ children }) {
   const [processedComments, setProcessedComments] = useState(() => mode === 'demo' ? demoWorkspace.comments : [])
   const [competitors, setCompetitors] = useState(() => mode === 'demo' ? demoWorkspace.competitors : [])
   const [statistics, setStatistics] = useState(() => mode === 'demo' ? demoWorkspace.statistics : null)
+  const [analysisId, setAnalysisId] = useState(null)
+  const [datasetId, setDatasetId] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [backend, setBackend] = useState({ status: 'checking', data: null })
@@ -37,7 +44,7 @@ export function WorkspaceProvider({ children }) {
     return () => controller.abort()
   }, [])
 
-  function setMode(nextMode) {
+  const setMode = useCallback((nextMode) => {
     setModeState(nextMode)
     setError(null)
     if (nextMode === 'demo') {
@@ -52,8 +59,60 @@ export function WorkspaceProvider({ children }) {
       setProcessedComments([])
       setCompetitors([])
       setStatistics(null)
+      setAnalysisId(null)
+      setDatasetId(null)
     }
-  }
+  }, [])
+
+  const loadLiveHistory = useCallback(async () => {
+    const result = await listAnalyses(20, 0)
+    if (result.error) {
+      setError(result.error.message)
+      setHistory([])
+      return
+    }
+    setHistory(
+      (result.data?.items || []).map((item) => ({
+        id: item.analysis_id,
+        analysisId: item.analysis_id,
+        datasetId: item.dataset_id,
+        channel: item.channel?.channel_name || 'Channel unavailable',
+        date: item.created_at,
+        competitors: item.competitors?.length || 0,
+        comments: item.statistics?.total_comments || item.processed_comments?.length || 0,
+        status: item.status,
+      })),
+    )
+  }, [])
+
+  const openLiveAnalysis = useCallback(async (analysisIdToOpen) => {
+    setLoading(true)
+    setError(null)
+    const detailResult = await getAnalysis(analysisIdToOpen)
+    if (detailResult.error) {
+      setError(detailResult.error.message)
+      setLoading(false)
+      return false
+    }
+    const detail = detailResult.data
+    if (detail.status !== 'completed') {
+      setError(`Analysis is ${detail.status}`)
+      setLoading(false)
+      return false
+    }
+
+    const statsResult = await getAnalysisStatistics(analysisIdToOpen)
+    const liveStatistics = statsResult.error ? detail.statistics : statsResult.data
+    setAnalysisId(detail.analysis_id)
+    setDatasetId(detail.dataset_id)
+    setSelectedChannel(detail.channel)
+    setCurrentAnalysis(detail)
+    setProcessedComments(detail.processed_comments || [])
+    setCompetitors(detail.competitors || [])
+    setStatistics(liveStatistics)
+    setLoading(false)
+    return true
+  }, [])
 
   function applyLiveAnalysis(result) {
     setSelectedChannel(result.channel)
@@ -61,6 +120,8 @@ export function WorkspaceProvider({ children }) {
     setProcessedComments(result.processed_comments || [])
     setCompetitors(result.competitors || [])
     setStatistics(result.statistics || null)
+    setAnalysisId(result.analysis_id || null)
+    setDatasetId(result.dataset_id || null)
     setHistory((items) => {
       const next = [{
         id: crypto.randomUUID(),
@@ -78,8 +139,25 @@ export function WorkspaceProvider({ children }) {
   const value = useMemo(() => ({
     mode, setMode, selectedChannel, setSelectedChannel, currentAnalysis, setCurrentAnalysis,
     competitors, setCompetitors, processedComments, setProcessedComments, statistics, setStatistics,
+    analysisId, datasetId, loadLiveHistory, openLiveAnalysis,
     loading, setLoading, error, setError, backend, history, applyLiveAnalysis,
-  }), [mode, selectedChannel, currentAnalysis, competitors, processedComments, statistics, loading, error, backend, history])
+  }), [
+    mode,
+    selectedChannel,
+    currentAnalysis,
+    competitors,
+    processedComments,
+    statistics,
+    loading,
+    error,
+    backend,
+    history,
+    analysisId,
+    datasetId,
+    setMode,
+    loadLiveHistory,
+    openLiveAnalysis,
+  ])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

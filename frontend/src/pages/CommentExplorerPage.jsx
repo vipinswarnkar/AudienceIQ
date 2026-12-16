@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, Filter, Search, X } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { SectionHeading, EmptyState } from '../components/ui.jsx'
+import { getAnalysisComments } from '../services/analysisApi.js'
 
 export default function CommentExplorerPage() {
-  const { mode, processedComments } = useWorkspace()
+  const { mode, processedComments, analysisId } = useWorkspace()
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('all')
   const [language, setLanguage] = useState('all')
@@ -12,8 +13,33 @@ export default function CommentExplorerPage() {
   const [selected, setSelected] = useState(null)
   const [page, setPage] = useState(1)
   const pageSize = 10
+  const [liveComments, setLiveComments] = useState([])
+  const [liveTotal, setLiveTotal] = useState(0)
 
-  const filtered = useMemo(() => processedComments.filter((comment) => {
+  useEffect(() => {
+    if (mode !== 'live' || !analysisId) return
+    const controller = new AbortController()
+    getAnalysisComments(
+      analysisId,
+      {
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        sourceType: source === 'all' ? undefined : source,
+        language: language === 'all' ? undefined : language,
+        search: query || undefined,
+      },
+      controller.signal,
+    ).then((result) => {
+      if (!result.error) {
+        setLiveComments(result.data.items || [])
+        setLiveTotal(result.data.total || 0)
+      }
+    })
+    return () => controller.abort()
+  }, [mode, analysisId, page, source, language, query])
+
+  const baseComments = mode === 'live' ? liveComments : processedComments
+  const filtered = useMemo(() => baseComments.filter((comment) => {
     const haystack = `${comment.original_text || ''} ${comment.cleaned_text || ''} ${comment.channel_name || ''} ${comment.video_title || ''}`.toLowerCase()
     if (query && !haystack.includes(query.toLowerCase())) return false
     if (source !== 'all' && comment.source_type !== source) return false
@@ -22,11 +48,13 @@ export default function CommentExplorerPage() {
     if (quality === 'spam' && !comment.is_suspected_spam) return false
     if (quality === 'eligible' && !comment.embedding_eligible) return false
     return true
-  }), [processedComments, query, source, language, quality])
+  }), [baseComments, query, source, language, quality])
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const visible = filtered.slice((Math.min(page, pageCount) - 1) * pageSize, Math.min(page, pageCount) * pageSize)
-  const languages = [...new Set(processedComments.map((comment) => comment.language).filter(Boolean))]
+  const pageCount = Math.max(1, Math.ceil((mode === 'live' ? liveTotal : filtered.length) / pageSize))
+  const visible = mode === 'live'
+    ? filtered
+    : filtered.slice((Math.min(page, pageCount) - 1) * pageSize, Math.min(page, pageCount) * pageSize)
+  const languages = [...new Set(baseComments.map((comment) => comment.language).filter(Boolean))]
 
   if (mode === 'live' && processedComments.length === 0) {
     return (
@@ -72,7 +100,7 @@ export default function CommentExplorerPage() {
         </div>
         {visible.length === 0 && <EmptyState icon={Filter} title="No matching comments" description="Adjust the current filters to show results." />}
         <div className="pagination">
-          <span>{filtered.length} records</span>
+          <span>{mode === 'live' ? liveTotal : filtered.length} records</span>
           <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</button>
           <span>Page {Math.min(page, pageCount)} of {pageCount}</span>
           <button type="button" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>Next</button>

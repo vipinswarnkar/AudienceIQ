@@ -28,10 +28,11 @@ class Settings(BaseSettings):
     )
 
     # Analysis limits
-    max_own_videos: int = 5
+    max_own_videos: int = 10
     max_competitors: int = 3
-    max_competitor_videos: int = 3
+    max_competitor_videos: int = 5
     max_comments_per_video: int = 50
+    recent_comment_fraction: float = 0.25
     max_competitor_search_keywords: int = 3
     competitor_results_per_keyword: int = 5
     min_competitor_similarity: float = 0.35
@@ -43,6 +44,7 @@ class Settings(BaseSettings):
     rag_context_limit: int = 8
     rag_history_limit: int = 6
     rag_min_cosine_similarity: float = 0.20
+    analysis_job_timeout_seconds: int = 900
     min_retrieval_similarity: float | None = None
 
     model_config = SettingsConfigDict(

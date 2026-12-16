@@ -2,10 +2,15 @@ import { Clock3, ExternalLink } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { SectionHeading, EmptyState } from '../components/ui.jsx'
+import { useEffect } from 'react'
 
 export default function HistoryPage() {
-  const { mode, history } = useWorkspace()
+  const { mode, history, loadLiveHistory, openLiveAnalysis } = useWorkspace()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (mode === 'live') loadLiveHistory()
+  }, [mode, loadLiveHistory])
 
   if (mode === 'demo') {
     return (
@@ -31,7 +36,10 @@ export default function HistoryPage() {
             <article className="history-card" key={item.id}>
               <div><span>{item.status}</span><h3>{item.channel}</h3><p>{new Date(item.date).toLocaleString()}</p></div>
               <dl><div><dt>Competitors</dt><dd>{item.competitors}</dd></div><div><dt>Comments</dt><dd>{item.comments}</dd></div></dl>
-              <button type="button" onClick={() => navigate('/app')}><ExternalLink size={15} /> Open</button>
+              <button type="button" onClick={async () => {
+                const opened = await openLiveAnalysis(item.analysisId || item.id)
+                if (opened) navigate('/app')
+              }}><ExternalLink size={15} /> Open</button>
             </article>
           ))}
         </div>

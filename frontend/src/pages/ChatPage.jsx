@@ -2,22 +2,72 @@ import { useState } from 'react'
 import { Copy, Send, SlidersHorizontal } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { FeatureUnavailable, SectionHeading } from '../components/ui.jsx'
+import { sendChatMessage } from '../services/chatApi.js'
 
 const questions = [
-  'What topics does my audience want me to cover?',
-  'What are my competitors viewers requesting?',
-  'Which audience problems are not being addressed?',
-  'What should my next YouTube video be about?',
+  'Suggest 10 video topics based on my niche.',
+  'What does my audience appreciate about my content?',
+  'Suggest follow-up videos based on my uploads.',
+  'What topics are my competitors covering?',
+  'Suggest content ideas even if viewers have not requested them.',
+  'Give me differentiated video ideas for my target audience.',
+  'What improvements can I make to my content?',
 ]
 
 export default function ChatPage() {
-  const { mode } = useWorkspace()
-  const [messages, setMessages] = useState([{ role: 'assistant', content: 'This is a synthetic demo conversation. No live RAG backend was contacted.' }])
+  const { mode, datasetId } = useWorkspace()
+  const [messages, setMessages] = useState(() => [{
+    role: 'assistant',
+    content: mode === 'demo'
+      ? 'This is a synthetic demo conversation. No live RAG backend was contacted.'
+      : 'Ask about your audience, uploaded videos, channel niche, or competitors.',
+  }])
   const [question, setQuestion] = useState('')
+  const [chatSessionId, setChatSessionId] = useState(null)
+  const [liveEvidence, setLiveEvidence] = useState([])
+  const [chatLoading, setChatLoading] = useState(false)
 
-  function send(text) {
+  async function send(text) {
     const prompt = text || question.trim()
     if (!prompt) return
+    if (mode === 'live') {
+      if (!datasetId) {
+        setMessages((items) => [
+          ...items,
+          { role: 'user', content: prompt },
+          { role: 'assistant', content: 'Complete a live analysis first so the assistant has a valid dataset.' },
+        ])
+        setQuestion('')
+        return
+      }
+      setChatLoading(true)
+      setMessages((items) => [...items, { role: 'user', content: prompt }])
+      const result = await sendChatMessage(
+        prompt,
+        datasetId,
+        { chatSessionId },
+      )
+      setChatLoading(false)
+      setQuestion('')
+      if (result.error) {
+        setMessages((items) => [
+          ...items,
+          { role: 'assistant', content: `Request failed: ${result.error.message}` },
+        ])
+        return
+      }
+      setChatSessionId(result.data.chat_session_id)
+      setLiveEvidence(result.data.retrieved_evidence || [])
+      setMessages((items) => [
+        ...items,
+        {
+          role: 'assistant',
+          content: result.data.answer,
+          recommendations: result.data.recommendations || [],
+        },
+      ])
+      return
+    }
     setMessages((items) => [
       ...items,
       { role: 'user', content: prompt },
@@ -27,40 +77,74 @@ export default function ChatPage() {
   }
 
   if (mode === 'live') {
-    return (
-      <div className="page-stack">
-        <SectionHeading eyebrow="Live workspace" title="Audience AI Chat" />
-        <FeatureUnavailable
-          title="Audience chatbot unavailable"
-          description="Phase 7 RAG retrieval and chat endpoints are not implemented. The browser does not call the LLM provider directly."
-        />
-      </div>
-    )
+    if (!datasetId) {
+      return (
+        <div className="page-stack">
+          <SectionHeading eyebrow="Live workspace" title="Audience AI Chat" />
+          <FeatureUnavailable
+            title="No live dataset selected"
+            description="Complete an analysis or reopen one from Analysis History before asking audience questions."
+          />
+        </div>
+      )
+    }
   }
 
   return (
     <div className="chat-layout">
       <article className="chat-panel">
-        <SectionHeading eyebrow="Synthetic evidence assistant" title="Audience research" description="Demo responses use fictional evidence only." />
+        <SectionHeading
+          eyebrow={mode === 'demo' ? 'Synthetic evidence assistant' : 'Live RAG assistant'}
+          title="Audience research"
+          description={mode === 'demo' ? 'Demo responses use fictional evidence only.' : 'Answers use collected comments, video metadata, channel niche, and competitor context where relevant.'}
+        />
         <div className="message-list">
           {messages.map((message, index) => (
             <div className={`chat-message ${message.role}`} key={index}>
-              <div className="message-meta">{message.role === 'assistant' ? 'AudienceIQ demo' : 'You'}{message.role === 'assistant' && <button type="button" aria-label="Copy response" onClick={() => navigator.clipboard?.writeText(message.content)}><Copy size={14} /></button>}</div>
+              <div className="message-meta">{message.role === 'assistant' ? (mode === 'demo' ? 'AudienceIQ demo' : 'AudienceIQ live') : 'You'}{message.role === 'assistant' && <button type="button" aria-label="Copy response" onClick={() => navigator.clipboard?.writeText(message.content)}><Copy size={14} /></button>}</div>
               <p>{message.content}</p>
+              {message.recommendations?.length > 0 && (
+                <div className="recommendation-list">
+                  {message.recommendations.map((item, recommendationIndex) => (
+                    <article className="recommendation-card" key={`${item.title}-${recommendationIndex}`}>
+                      <span className={`recommendation-basis ${item.basis}`}>{item.basis.replaceAll('_', ' ')}</span>
+                      <h4>{item.title}</h4>
+                      <p>{item.description}</p>
+                      <small>{item.format} · {item.why_it_fits}</small>
+                      {item.evidence_limitations && <small>Evidence limits: {item.evidence_limitations}</small>}
+                    </article>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
         <div className="suggested-questions">{questions.map((item) => <button type="button" key={item} onClick={() => send(item)}>{item}</button>)}</div>
         <div className="chat-composer">
           <button type="button" aria-label="Source filters"><SlidersHorizontal size={17} /></button>
-          <input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && send()} placeholder="Ask about the demo audience" />
-          <button type="button" aria-label="Send message" onClick={() => send()}><Send size={17} /></button>
+          <input value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && send()} placeholder={mode === 'demo' ? 'Ask about the demo audience' : 'Ask about the live audience'} disabled={chatLoading} />
+          <button type="button" aria-label="Send message" onClick={() => send()} disabled={chatLoading}><Send size={17} /></button>
         </div>
       </article>
       <aside className="evidence-panel">
         <SectionHeading eyebrow="Supporting evidence" title="Sources" />
-        <div className="source-card"><span>SYNTH-C1</span><b>Applied AI Notes</b><p>Complete RAG end-to-end project request</p><small>Synthetic comment</small></div>
-        <div className="source-card"><span>SYNTH-O1</span><b>The Build Journal</b><p>Request for deployment part 2</p><small>Synthetic comment</small></div>
+        {(mode === 'demo'
+          ? [
+              { evidence_id: 'SYNTH-C1', channel_name: 'Applied AI Notes', original_text: 'Complete RAG end-to-end project request' },
+              { evidence_id: 'SYNTH-O1', channel_name: 'The Build Journal', original_text: 'Deployment part 2 request' },
+            ]
+          : liveEvidence).map((source) => (
+          <div className="source-card" key={source.evidence_id || source.record_id}>
+            <span>{source.evidence_id || source.comment_id}</span>
+            <b>{source.channel_name || 'Channel unavailable'}</b>
+            <p>{source.original_text || source.document}</p>
+            {source.comment_url
+              ? <a href={source.comment_url} target="_blank" rel="noreferrer"><small>Open source comment</small></a>
+              : source.video_url
+                ? <a href={source.video_url} target="_blank" rel="noreferrer"><small>Open source video</small></a>
+              : <small>{mode === 'demo' ? 'Synthetic comment' : 'Source URL unavailable'}</small>}
+          </div>
+        ))}
       </aside>
     </div>
   )

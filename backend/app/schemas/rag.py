@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,13 +14,20 @@ class ChatRequest(BaseModel):
 class Citation(BaseModel):
     evidence_id: str
     comment_id: Optional[str] = None
-    original_comment: str
+    original_comment: Optional[str] = None
+    original_text: Optional[str] = None
+    document_type: Optional[str] = None
     channel_name: Optional[str] = None
     video_title: Optional[str] = None
+    video_id: Optional[str] = None
     video_url: Optional[str] = None
     comment_url: Optional[str] = None
     source_type: Optional[str] = None
     like_count: Optional[int] = None
+    view_count: Optional[int] = None
+    comment_count: Optional[int] = None
+    description: Optional[str] = None
+    published_at: Optional[str] = None
     cosine_similarity: Optional[float] = None
 
 
@@ -29,15 +36,40 @@ class RetrievedEvidence(BaseModel):
     record_id: str
     comment_id: Optional[str] = None
     original_text: str
+    document_type: Optional[str] = None
     channel_name: Optional[str] = None
     video_title: Optional[str] = None
+    video_id: Optional[str] = None
     video_url: Optional[str] = None
     comment_url: Optional[str] = None
     source_type: Optional[str] = None
     like_count: Optional[int] = None
+    view_count: Optional[int] = None
+    comment_count: Optional[int] = None
+    description: Optional[str] = None
+    published_at: Optional[str] = None
     cosine_similarity: float
     cosine_distance: float
     rank: int
+
+
+class ContentRecommendation(BaseModel):
+    title: str
+    topic: str
+    format: str
+    description: str
+    why_it_fits: str
+    basis: Literal[
+        "audience_demand",
+        "audience_preference",
+        "content_continuation",
+        "competitor_inspired",
+        "niche_based",
+    ]
+    evidence_references: list[str] = Field(default_factory=list)
+    hook: str = ""
+    differentiation_angle: str = ""
+    evidence_limitations: str = ""
 
 
 class ChatResponse(BaseModel):
@@ -48,3 +80,5 @@ class ChatResponse(BaseModel):
     chat_session_id: str
     warnings: list[str] = Field(default_factory=list)
     status: str = "completed"
+    intent: str = "general"
+    recommendations: list[ContentRecommendation] = Field(default_factory=list)

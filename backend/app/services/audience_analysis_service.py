@@ -12,6 +12,7 @@ from app.services.competitor_service import (
 )
 from app.services.preprocessing_service import preprocess_comments
 from app.services.vector_store_service import index_comments
+from app.services.video_index_service import index_video_documents
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,11 @@ def run_audience_analysis(
     channel_input: str,
     dataset_id: str | None = None,
     index_to_vector_store: bool = True,
+    max_videos: int | None = None,
+    max_competitors: int | None = None,
+    max_competitor_videos: int | None = None,
+    max_comments_per_video: int | None = None,
+    progress_callback=None,
 ) -> dict[str, Any]:
     warnings: list[str] = []
 
@@ -39,9 +45,11 @@ def run_audience_analysis(
         dataset_id = dataset_id.strip()
 
     try:
+        if progress_callback:
+            progress_callback("Fetching channel details and detecting niche")
         own_analysis = analyze_channel(
             channel_input,
-            max_videos=settings.max_own_videos,
+            max_videos=max_videos or settings.max_own_videos,
         )
     except ValueError as exc:
         raise ValueError(str(exc)) from exc
@@ -51,12 +59,18 @@ def run_audience_analysis(
         channel=own_analysis["channel"],
         videos=own_videos,
         source_type="own",
-        max_comments_per_video=settings.max_comments_per_video,
+        max_comments_per_video=max_comments_per_video or settings.max_comments_per_video,
+        warning_callback=warnings.append,
     )
 
     try:
+        if progress_callback:
+            progress_callback("Discovering and ranking competitors")
         competitors, competitor_comments, competitor_warnings, candidate_count = analyze_competitors(
             own_analysis=own_analysis,
+            max_competitors=max_competitors or settings.max_competitors,
+            max_competitor_videos=max_competitor_videos or settings.max_competitor_videos,
+            max_comments_per_video=max_comments_per_video or settings.max_comments_per_video,
         )
         warnings.extend(competitor_warnings)
     except YouTubeApiError as exc:
@@ -82,6 +96,8 @@ def run_audience_analysis(
     )
 
     if settings.comment_preprocessing_enabled:
+        if progress_callback:
+            progress_callback("Preprocessing and validating audience comments")
         preprocessing_result = preprocess_comments(combined_comments)
         processed_comments = [
             comment.model_dump(mode="json")
@@ -118,9 +134,32 @@ def run_audience_analysis(
     indexing_statistics: dict[str, Any] | None = None
     if index_to_vector_store:
         try:
+            if progress_callback:
+                progress_callback("Generating embeddings and indexing audience data")
             indexing_statistics = index_comments(
                 comments=processed_comments,
                 dataset_id=snapshot_id,
+            )
+            own_video_index = index_video_documents(
+                videos=own_videos,
+                dataset_id=snapshot_id,
+                source_type="own",
+                channel_name=own_analysis["channel"].get("channel_name", ""),
+            )
+            competitor_video_indexes = [
+                index_video_documents(
+                    videos=competitor.get("recent_videos", []),
+                    dataset_id=snapshot_id,
+                    source_type="competitor",
+                    channel_name=competitor.get("channel_name", ""),
+                )
+                for competitor in competitors
+            ]
+            indexing_statistics["own_videos_indexed"] = (
+                own_video_index["indexed_videos"]
+            )
+            indexing_statistics["competitor_videos_indexed"] = sum(
+                item["indexed_videos"] for item in competitor_video_indexes
             )
         except RuntimeError as exc:
             raise RuntimeError(

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import app.services.retrieval_service as retrieval_service
+import app.services.video_index_service as video_index_service
 
 
 class FakeCollection:
@@ -244,3 +245,51 @@ def test_invalid_source_and_filter_are_rejected():
             "dataset",
             {"unsupported": "value"},
         )
+
+
+def test_video_retrieval_is_scoped_to_dataset_and_source(monkeypatch):
+    captures = []
+
+    class VideoCollection:
+        def get(self, where=None, include=None):
+            captures.append(("get", where))
+            return {"ids": ["dataset_A:competitor:video:V1"]}
+
+        def query(self, **kwargs):
+            captures.append(("query", kwargs["where"]))
+            return {
+                "ids": [["dataset_A:competitor:video:V1"]],
+                "documents": [["Video title: Competitor tutorial"]],
+                "metadatas": [[{
+                    "dataset_id": "dataset_A",
+                    "document_type": "competitor_video",
+                    "source_type": "competitor",
+                    "video_id": "V1",
+                }]],
+                "distances": [[0.1]],
+            }
+
+    monkeypatch.setattr(
+        video_index_service,
+        "get_videos_collection",
+        lambda: VideoCollection(),
+    )
+    monkeypatch.setattr(
+        retrieval_service,
+        "embed_text",
+        lambda text: np.array([1.0, 0.0], dtype=np.float32),
+    )
+
+    result = retrieval_service.retrieve_knowledge(
+        "competitor tutorials",
+        "dataset_A",
+        include_comments=False,
+        source_type="competitor",
+    )
+
+    assert result["retrieved_count"] == 1
+    assert {"dataset_id": "dataset_A"} == captures[0][1]
+    query_filter = captures[1][1]
+    assert {"dataset_id": "dataset_A"} in query_filter["$and"]
+    assert {"source_type": "competitor"} in query_filter["$and"]
+    assert {"dataset_id": "dataset_B"} not in query_filter["$and"]

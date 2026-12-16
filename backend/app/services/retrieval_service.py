@@ -106,13 +106,13 @@ def build_retrieval_filter(
     }
 
 
-def retrieve_comments(
+def _validate_retrieval_inputs(
     query: str,
     dataset_id: str,
-    top_k: int = 10,
-    filters: dict[str, Any] | None = None,
-    similarity_threshold: float | None = None,
-) -> dict[str, Any]:
+    top_k: int,
+    filters: dict[str, Any] | None,
+    similarity_threshold: float | None,
+) -> tuple[str, float | None]:
     if not isinstance(query, str) or not query.strip():
         raise RetrievalValidationError("Query cannot be empty")
     if not isinstance(dataset_id, str) or not dataset_id.strip():
@@ -137,10 +137,20 @@ def retrieve_comments(
             raise RetrievalValidationError(
                 "similarity_threshold must be between -1 and 1"
             )
+    return dataset_id.strip(), threshold
 
-    dataset_id = dataset_id.strip()
+
+def retrieve_comments(
+    query: str,
+    dataset_id: str,
+    top_k: int = 10,
+    filters: dict[str, Any] | None = None,
+    similarity_threshold: float | None = None,
+) -> dict[str, Any]:
+    dataset_id, threshold = _validate_retrieval_inputs(
+        query, dataset_id, top_k, filters, similarity_threshold
+    )
     collection = get_comments_collection()
-
     if collection.count() == 0:
         return {
             "query": query,
@@ -151,13 +161,6 @@ def retrieve_comments(
             "warnings": ["The comments collection is empty"],
             "similarity_threshold": threshold,
         }
-
-    query_embedding = embed_text(query.strip())
-
-    if not isinstance(query_embedding, np.ndarray):
-        query_embedding = np.asarray(query_embedding)
-    if query_embedding.ndim != 1 or query_embedding.size <= 0:
-        raise RuntimeError("Query embedding was not generated correctly")
 
     dataset_count = len(collection.get(
         where={"dataset_id": dataset_id},
@@ -174,34 +177,31 @@ def retrieve_comments(
             "similarity_threshold": threshold,
         }
 
-    where = build_retrieval_filter(dataset_id, filters)
-
+    query_embedding = np.asarray(embed_text(query.strip()))
+    if query_embedding.ndim != 1 or query_embedding.size <= 0:
+        raise RuntimeError("Query embedding was not generated correctly")
     response = collection.query(
         query_embeddings=[query_embedding.tolist()],
         n_results=min(top_k, dataset_count),
-        where=where,
+        where=build_retrieval_filter(dataset_id, filters),
         include=["documents", "metadatas", "distances"],
     )
-
-    ids = response.get("ids", [[]])[0]
-    documents = response.get("documents", [[]])[0]
-    metadatas = response.get("metadatas", [[]])[0]
-    distances = response.get("distances", [[]])[0]
-
     ranked_results = []
     for rank, (record_id, document, metadata, distance) in enumerate(
-        zip(ids, documents, metadatas, distances),
+        zip(
+            response.get("ids", [[]])[0],
+            response.get("documents", [[]])[0],
+            response.get("metadatas", [[]])[0],
+            response.get("distances", [[]])[0],
+        ),
         start=1,
     ):
         if distance is None:
             continue
-
         cosine_distance = float(distance)
         cosine_similarity = 1.0 - cosine_distance
-
         if threshold is not None and cosine_similarity < threshold:
             continue
-
         metadata = dict(metadata or {})
         ranked_results.append({
             "record_id": record_id,
@@ -216,7 +216,6 @@ def retrieve_comments(
 
     for rank, result in enumerate(ranked_results, start=1):
         result["rank"] = rank
-
     return {
         "query": query,
         "dataset_id": dataset_id,
@@ -224,5 +223,105 @@ def retrieve_comments(
         "retrieved_count": len(ranked_results),
         "results": ranked_results,
         "warnings": [],
+        "similarity_threshold": threshold,
+    }
+
+
+def retrieve_knowledge(
+    query: str,
+    dataset_id: str,
+    top_k: int = 10,
+    source_type: str | None = None,
+    include_comments: bool = True,
+    include_videos: bool = True,
+    filters: dict[str, Any] | None = None,
+    similarity_threshold: float | None = None,
+) -> dict[str, Any]:
+    dataset_id, threshold = _validate_retrieval_inputs(
+        query, dataset_id, top_k, filters, similarity_threshold
+    )
+    if source_type not in {None, "own", "competitor"}:
+        raise RetrievalValidationError(
+            "source_type must be 'own', 'competitor', or null"
+        )
+    effective_filters = dict(filters or {})
+    if source_type:
+        effective_filters["source_type"] = source_type
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    if include_comments:
+        comment_result = retrieve_comments(
+            query=query,
+            dataset_id=dataset_id,
+            top_k=top_k,
+            filters=effective_filters or None,
+            similarity_threshold=threshold,
+        )
+        results.extend(comment_result["results"])
+        warnings.extend(comment_result.get("warnings") or [])
+
+    if include_videos:
+        from app.services.video_index_service import get_videos_collection
+
+        collection = get_videos_collection()
+        dataset_records = collection.get(
+            where={"dataset_id": dataset_id},
+            include=["metadatas"],
+        ).get("ids", [])
+        if dataset_records:
+            query_embedding = np.asarray(embed_text(query.strip()))
+            if query_embedding.ndim != 1 or query_embedding.size <= 0:
+                raise RuntimeError("Query embedding was not generated correctly")
+            response = collection.query(
+                query_embeddings=[query_embedding.tolist()],
+                n_results=min(top_k, len(dataset_records)),
+                where=build_retrieval_filter(
+                    dataset_id,
+                    effective_filters or None,
+                ),
+                include=["documents", "metadatas", "distances"],
+            )
+            for rank, (record_id, document, metadata, distance) in enumerate(
+                zip(
+                    response.get("ids", [[]])[0],
+                    response.get("documents", [[]])[0],
+                    response.get("metadatas", [[]])[0],
+                    response.get("distances", [[]])[0],
+                ),
+                start=1,
+            ):
+                if distance is None:
+                    continue
+                metadata = dict(metadata or {})
+                similarity = 1.0 - float(distance)
+                if threshold is not None and similarity < threshold:
+                    continue
+                results.append({
+                    "record_id": record_id,
+                    "comment_id": None,
+                    "document": document,
+                    "original_text": document,
+                    "metadata": metadata,
+                    "cosine_distance": float(distance),
+                    "cosine_similarity": similarity,
+                    "rank": rank,
+                })
+        else:
+            warnings.append(
+                f"No indexed video records exist for dataset '{dataset_id}'"
+            )
+
+    results.sort(key=lambda result: result["cosine_similarity"], reverse=True)
+    results = results[:top_k]
+    for rank, result in enumerate(results, start=1):
+        result["rank"] = rank
+    return {
+        "query": query,
+        "dataset_id": dataset_id,
+        "top_k": top_k,
+        "retrieved_count": len(results),
+        "results": results,
+        "warnings": list(dict.fromkeys(warnings)),
         "similarity_threshold": threshold,
     }

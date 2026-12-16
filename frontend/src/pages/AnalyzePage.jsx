@@ -2,9 +2,13 @@ import { useState } from 'react'
 import { CheckCircle2, Search, SlidersHorizontal } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { validateChannel } from '../services/channelApi.js'
+import {
+  getAnalysisStatus,
+  startAnalysis,
+} from '../services/analysisApi.js'
 import StarBorder from '../components/reactbits/StarBorder.jsx'
 import FaultyTerminal from '../components/reactbits/FaultyTerminal.jsx'
-import { SectionHeading, FeatureUnavailable } from '../components/ui.jsx'
+import { SectionHeading } from '../components/ui.jsx'
 import { demoNiche } from '../data/demo/workspace.js'
 
 function validYouTubeInput(value) {
@@ -13,14 +17,33 @@ function validYouTubeInput(value) {
 }
 
 export default function AnalyzePage() {
-  const { mode, selectedChannel, competitors, setLoading, setError, error } = useWorkspace()
+  const { mode, selectedChannel, competitors, statistics, currentAnalysis, setLoading, setError, error, openLiveAnalysis } = useWorkspace()
   const [input, setInput] = useState('')
-  const [maxOwn, setMaxOwn] = useState(5)
+  const [preset, setPreset] = useState('standard')
+  const [maxOwn, setMaxOwn] = useState(10)
   const [maxCompetitors, setMaxCompetitors] = useState(3)
   const [maxVideos, setMaxVideos] = useState(3)
   const [maxComments, setMaxComments] = useState(50)
   const [validation, setValidation] = useState(null)
   const [processing, setProcessing] = useState(false)
+  const [progressMessage, setProgressMessage] = useState('Starting audience analysis')
+
+  const maxPotentialComments =
+    maxOwn * maxComments
+    + maxCompetitors * maxVideos * maxComments
+
+  function choosePreset(value) {
+    const limits = {
+      quick: [3, 2, 3, 20],
+      standard: [10, 3, 5, 50],
+      deep: [20, 5, 10, 100],
+    }[value]
+    setPreset(value)
+    setMaxOwn(limits[0])
+    setMaxCompetitors(limits[1])
+    setMaxVideos(limits[2])
+    setMaxComments(limits[3])
+  }
 
   async function analyze() {
     setValidation(null)
@@ -30,13 +53,67 @@ export default function AnalyzePage() {
       return
     }
     setLoading(true)
-    const result = await validateChannel(input, maxOwn)
-    setLoading(false)
-    if (result.error) {
-      setValidation({ valid: false, message: result.error.message })
+    setProcessing(true)
+    const validationResult = await validateChannel(input, maxOwn)
+    if (validationResult.error) {
+      setLoading(false)
+      setProcessing(false)
+      setValidation({ valid: false, message: validationResult.error.message })
       return
     }
-    setValidation({ valid: true, message: 'Channel input passed backend validation. Live Phase 4 analysis is not exposed as an API route yet.' })
+    const started = await startAnalysis(input, maxOwn, {
+      preset,
+      maxCompetitors,
+      maxCompetitorVideos: maxVideos,
+      maxCommentsPerVideo: maxComments,
+    })
+    if (started.error) {
+      setLoading(false)
+      setProcessing(false)
+      setValidation({ valid: false, message: started.error.message })
+      return
+    }
+    setValidation({ valid: true, message: 'Live analysis started and is running.' })
+
+    const analysisId = started.data.analysis_id
+    let attempts = 0
+    const poll = window.setInterval(async () => {
+      attempts += 1
+      const statusResult = await getAnalysisStatus(analysisId)
+      if (statusResult.error) {
+        window.clearInterval(poll)
+        setLoading(false)
+        setProcessing(false)
+        setValidation({ valid: false, message: statusResult.error.message })
+        return
+      }
+      setProgressMessage(
+        statusResult.data.status_message
+          || (statusResult.data.status === 'running'
+            ? 'Analysis in progress'
+            : 'Starting audience analysis')
+      )
+      if (statusResult.data.status === 'completed') {
+        window.clearInterval(poll)
+        setLoading(false)
+        setProcessing(false)
+        setValidation({ valid: true, message: 'Live analysis completed.' })
+        await openLiveAnalysis(analysisId)
+      } else if (statusResult.data.status === 'failed') {
+        window.clearInterval(poll)
+        setLoading(false)
+        setProcessing(false)
+        setValidation({
+          valid: false,
+          message: statusResult.data.warnings?.[0] || 'Live analysis failed.',
+        })
+      } else if (attempts >= 300) {
+        window.clearInterval(poll)
+        setLoading(false)
+        setProcessing(false)
+        setValidation({ valid: false, message: 'Analysis is still running. It can be reopened from Analysis History.' })
+      }
+    }, 2000)
   }
 
   if (mode === 'demo') {
@@ -97,13 +174,13 @@ export default function AnalyzePage() {
 
   return (
     <div className="page-stack">
-      <SectionHeading eyebrow="Live channel validation" title="Connect a YouTube channel" description="The current backend validates channel inputs but does not expose the complete analysis pipeline." />
+      <SectionHeading eyebrow="Live channel analysis" title="Connect a YouTube channel" description="The backend validates the channel, starts a persisted analysis, and reports real processing stages." />
       <article className="panel onboarding-live">
         <label htmlFor="channel-input">YouTube channel URL or handle</label>
         <div className="input-action">
           <Search size={17} />
           <input id="channel-input" value={input} onChange={(event) => setInput(event.target.value)} placeholder="@channel or https://youtube.com/channel/…" />
-          <button className="primary-button" type="button" onClick={analyze}>Validate</button>
+          <button className="primary-button" type="button" onClick={analyze} disabled={processing}>Start analysis</button>
         </div>
         {validation && (
           <div className={`validation-message ${validation.valid ? 'success' : 'error'}`}>
@@ -114,17 +191,35 @@ export default function AnalyzePage() {
         {error && <div className="validation-message error">{error}</div>}
 
         <div className="analysis-settings">
-          <label>Maximum own videos<input type="number" min="1" max="10" value={maxOwn} onChange={(event) => setMaxOwn(Number(event.target.value))} /></label>
-          <label>Maximum competitors<input type="number" min="1" max="10" value={maxCompetitors} onChange={(event) => setMaxCompetitors(Number(event.target.value))} /></label>
+          <label>Analysis preset<select value={preset} onChange={(event) => choosePreset(event.target.value)}><option value="quick">Quick</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label>
+          <label>Maximum own videos<input type="number" min="1" max="20" value={maxOwn} onChange={(event) => setMaxOwn(Number(event.target.value))} /></label>
+          <label>Maximum competitors<input type="number" min="1" max="5" value={maxCompetitors} onChange={(event) => setMaxCompetitors(Number(event.target.value))} /></label>
           <label>Competitor videos<input type="number" min="1" max="10" value={maxVideos} onChange={(event) => setMaxVideos(Number(event.target.value))} /></label>
           <label>Comments per video<input type="number" min="1" max="100" value={maxComments} onChange={(event) => setMaxComments(Number(event.target.value))} /></label>
         </div>
+        <p className="analysis-limit-note">
+          Maximum potential collection: {maxPotentialComments.toLocaleString()} comments.
+          Actual counts may be lower when videos have fewer comments, comments are disabled,
+          or some videos are unavailable. Deep analysis may take longer. Limits can be customized.
+        </p>
       </article>
-      <FeatureUnavailable
-        title="Complete live analysis endpoint unavailable"
-        description="This frontend detects the existing validation and health routes. Implementing Phase 4 orchestration as a REST endpoint is separate backend work and is not inferred here."
-        onRetry={() => analyze()}
-      />
+      {mode === 'live' && !processing && currentAnalysis?.status === 'completed' && statistics && (
+        <article className="panel collection-results">
+          <h3>Analysis collection results</h3>
+          <p>Collected {statistics.total_collected_comments ?? currentAnalysis.statistics?.total_comments ?? 0} comments:
+            {' '}{statistics.own_audience_comments ?? 0} from your channel and
+            {' '}{statistics.competitor_audience_comments ?? 0} from competitors.
+            Analyzed {currentAnalysis.statistics?.own_videos_analyzed ?? currentAnalysis.recent_videos?.length ?? 0} own videos
+            and {statistics.competitor_count ?? currentAnalysis.competitors?.length ?? 0} competitors.
+          </p>
+        </article>
+      )}
+      {processing && (
+        <div className="processing-panel">
+          <div className="processing-terminal"><FaultyTerminal tint="#818CF8" scanlineIntensity={0.22} glitchAmount={0.35} flickerAmount={0.15} brightness={0.7} mouseReact={false} pageLoadAnimation={false} className="contained-terminal" /></div>
+          <div><h3>{progressMessage}</h3><p>Real YouTube collection and indexing are running. The status updates as each stage completes.</p></div>
+        </div>
+      )}
     </div>
   )
 }

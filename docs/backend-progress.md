@@ -12,6 +12,13 @@
 | Phase 7.3 - Grounding and RAG safety | Completed |
 | Phase 7.4 - Conversational RAG | Completed |
 | Phase 7.5 - RAG API and evaluation | Completed |
+| MVP persistence and essential APIs | Completed |
+| Live frontend integration | Completed |
+| GitHub Actions CI | Completed |
+| Live Funcho analysis smoke test | Completed |
+| Live RAG citation smoke test | Completed |
+| Restart reopening smoke test | Completed |
+| Frontend route smoke test | Completed |
 
 ## Latest Verification
 

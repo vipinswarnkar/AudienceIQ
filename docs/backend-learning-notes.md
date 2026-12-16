@@ -208,3 +208,12 @@ result. Insufficient evidence returns a clear non-grounded response.
 
 Chat sessions and messages are stored in SQLite. History is bounded by
 `RAG_HISTORY_LIMIT`, and a session cannot be reused with another dataset.
+
+# MVP Persistence and API Integration
+
+SQLite stores analysis snapshots and chat sessions. ChromaDB stores external
+embeddings and retrieval documents. This separation keeps large vector matrices
+out of relational tables while preserving dataset IDs for reopening analyses.
+
+Analysis jobs use daemon threads in the current FastAPI process. This is
+suitable for a local MVP but is not a durable distributed job queue.

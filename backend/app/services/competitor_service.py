@@ -341,6 +341,7 @@ def analyze_competitors(
                 videos=competitor.get("recent_videos", []),
                 source_type="competitor",
                 max_comments_per_video=max_comments_per_video,
+                warning_callback=warnings.append,
             )
         except HttpError as exc:
             status = getattr(exc.resp, "status", None)

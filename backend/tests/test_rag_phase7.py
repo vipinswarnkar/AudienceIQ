@@ -30,6 +30,7 @@ def evidence_result():
                 "cosine_similarity": 0.80,
                 "rank": 1,
                 "metadata": {
+                    "document_type": "own_comment",
                     "channel_name": "Example",
                     "video_title": "RAG Basics",
                     "source_type": "own",
@@ -69,6 +70,7 @@ def test_grounded_answer_with_valid_citation(monkeypatch):
     assert result["retrieved_count"] == 1
     assert len(result["citations"]) == 1
     assert result["citations"][0]["comment_id"] == "C1"
+    assert result["citations"][0]["original_comment"] == "Please make a RAG project tutorial"
     assert "[C1]" in llm.last_prompt
 
 
@@ -161,6 +163,11 @@ def test_chat_api_returns_structured_response(monkeypatch):
             "warnings": [],
             "status": "insufficient_evidence",
         },
+    )
+    monkeypatch.setattr(
+        chat_api,
+        "validate_analysis_dataset",
+        lambda dataset_id: None,
     )
 
     client = TestClient(app)

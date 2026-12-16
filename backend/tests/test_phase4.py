@@ -2,6 +2,23 @@ import numpy as np
 
 import app.services.competitor_service as competitor_service
 from app.services import embedding_service
+from app.services.youtube_service import extract_channel_identifier
+
+
+def test_extract_youtube_handle_without_at_prefix():
+    assert extract_channel_identifier("@amaanpankar") == {
+        "type": "handle",
+        "value": "amaanpankar",
+    }
+
+
+def test_extract_youtube_handle_url_without_at_prefix():
+    assert extract_channel_identifier(
+        "https://www.youtube.com/@amaanpankar"
+    ) == {
+        "type": "handle",
+        "value": "amaanpankar",
+    }
 
 
 class FakeSearch:
