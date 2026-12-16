@@ -11,6 +11,7 @@ from app.services.competitor_service import (
     YouTubeApiError,
     analyze_competitors,
 )
+from app.services.channel_dna_service import build_channel_dna
 from app.services.embedding_service import get_embedding_model
 from app.services.niche_service import (
     NICHE_SOURCE_HEURISTIC,
@@ -48,6 +49,7 @@ STAGES: dict[str, tuple[int, str]] = {
     "competitors": (40, "Discovering and ranking competitors"),
     "preprocessing": (75, "Preprocessing and validating audience comments"),
     "indexing": (82, "Generating embeddings and indexing audience data"),
+    "intelligence": (90, "Building Channel DNA and audience insights"),
     "completed": (100, "Analysis completed"),
 }
 
@@ -377,7 +379,17 @@ def process_collected_data(
         }
         warnings.append("Vector indexing was disabled for this analysis.")
 
+    intelligence = build_intelligence(
+        collected,
+        processed_comments,
+        dataset_id,
+        progress_callback=progress_callback,
+        warnings=warnings,
+        use_vector_store=index_to_vector_store,
+    )
+
     return {
+        **intelligence,
         "channel": collected.get("channel") or {},
         "niche_analysis": collected.get("niche_analysis") or {},
         "own_videos": collected.get("own_videos") or [],
@@ -395,6 +407,32 @@ def process_collected_data(
         "warnings": warnings,
         "status": "completed",
     }
+
+
+def build_intelligence(
+    collected: dict[str, Any],
+    processed_comments: list[dict[str, Any]],
+    dataset_id: str,
+    progress_callback: ProgressCallback | None = None,
+    warnings: list[str] | None = None,
+    use_vector_store: bool = True,
+    llm: Any = None,
+) -> dict[str, Any]:
+    """Milestones 3-5: Channel DNA, audience signals, content opportunities.
+
+    Each part degrades on its own: an AI failure becomes a warning and a
+    rule-based result, never a failed analysis.
+    """
+    warnings = warnings if warnings is not None else []
+    _report(progress_callback, "intelligence", "Building Channel DNA")
+    channel_dna, dna_warnings = build_channel_dna(
+        collected.get("channel") or {},
+        collected.get("niche_analysis") or {},
+        collected.get("own_videos") or [],
+        llm=llm,
+    )
+    warnings.extend(dna_warnings)
+    return {"channel_dna": channel_dna}
 
 
 def run_audience_analysis(

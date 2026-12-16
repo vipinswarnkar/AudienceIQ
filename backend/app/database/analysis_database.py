@@ -29,6 +29,12 @@ class AnalysisRecord(AnalysisBase):
     preprocessing_statistics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     indexing_statistics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     warnings: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # Audience intelligence (Milestones 3-8), each persisted so chat questions
+    # never recompute them.
+    channel_dna: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    audience_signals: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    opportunities: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    content_briefs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Pipeline stage currently running (or the one that failed) and 0-100 progress.
@@ -77,6 +83,10 @@ def ensure_analysis_schema() -> None:
         "progress": "INTEGER",
         "failed_stage": "VARCHAR(32)",
         "channel_key": "VARCHAR(255)",
+        "channel_dna": "JSON",
+        "audience_signals": "JSON",
+        "opportunities": "JSON",
+        "content_briefs": "JSON",
     }
     with analysis_engine.begin() as connection:
         for name, column_type in added_columns.items():

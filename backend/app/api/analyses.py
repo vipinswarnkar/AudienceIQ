@@ -32,7 +32,7 @@ jobs_lock = threading.Lock()
 
 ACTIVE_STATUSES = {"pending", "running"}
 # Stages after which collected YouTube data is stored and can be reprocessed.
-RETRYABLE_STAGES = {"preprocessing", "indexing", "interrupted"}
+RETRYABLE_STAGES = {"preprocessing", "indexing", "intelligence", "interrupted"}
 
 
 def normalize_channel_key(channel_input: str) -> str:
@@ -163,6 +163,9 @@ def record_to_response(
         failed_stage=record.failed_stage,
         error_message=record.error_message,
         retryable=is_retryable(record),
+        channel_dna=record.channel_dna or {},
+        audience_signals=(record.audience_signals or {}) if include_comments else {},
+        opportunities=(record.opportunities or {}) if include_comments else {},
         created_at=utc_string(record.created_at),
         updated_at=utc_string(record.updated_at),
     )
@@ -207,6 +210,9 @@ def _save_result(analysis_id: str, result: dict[str, Any]) -> None:
         record.preprocessing_statistics = result.get("preprocessing_statistics") or {}
         record.indexing_statistics = result.get("indexing_statistics") or {}
         record.warnings = result.get("warnings") or []
+        for field in ("channel_dna", "audience_signals", "opportunities"):
+            if field in result:
+                setattr(record, field, result.get(field))
         record.error_message = None
         record.updated_at = datetime.now(timezone.utc)
         session.commit()
