@@ -14,11 +14,20 @@ export async function startAnalysis(
         preset: options.preset ?? 'standard',
         max_videos: maxVideos,
         max_competitors: options.maxCompetitors ?? 3,
-        max_competitor_videos: options.maxCompetitorVideos ?? 3,
+        max_competitor_videos: options.maxCompetitorVideos ?? 5,
         max_comments_per_video: options.maxCommentsPerVideo ?? 50,
       },
       { signal },
     )
+    return { data: response.data, error: null }
+  } catch (error) {
+    return { data: null, error: normalizeApiError(error) }
+  }
+}
+
+export async function retryAnalysis(analysisId, signal) {
+  try {
+    const response = await apiClient.post(`/api/analyses/${analysisId}/retry`, null, { signal })
     return { data: response.data, error: null }
   } catch (error) {
     return { data: null, error: normalizeApiError(error) }
@@ -66,7 +75,7 @@ export async function getAnalysisCompetitors(analysisId, signal) {
 
 export async function getAnalysisComments(
   analysisId,
-  { limit = 20, offset = 0, sourceType, language, search } = {},
+  { limit = 20, offset = 0, sourceType, language, search, quality } = {},
   signal,
 ) {
   try {
@@ -77,6 +86,7 @@ export async function getAnalysisComments(
         source_type: sourceType || undefined,
         language: language || undefined,
         search: search || undefined,
+        quality: quality && quality !== 'all' ? quality : undefined,
       },
       signal,
     })

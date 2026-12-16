@@ -27,6 +27,7 @@ export default function CommentExplorerPage() {
         sourceType: source === 'all' ? undefined : source,
         language: language === 'all' ? undefined : language,
         search: query || undefined,
+        quality,
       },
       controller.signal,
     ).then((result) => {
@@ -36,10 +37,11 @@ export default function CommentExplorerPage() {
       }
     })
     return () => controller.abort()
-  }, [mode, analysisId, page, source, language, query])
+  }, [mode, analysisId, page, source, language, query, quality])
 
   const baseComments = mode === 'live' ? liveComments : processedComments
-  const filtered = useMemo(() => baseComments.filter((comment) => {
+  // Live comments are already filtered and paginated by the backend.
+  const filtered = useMemo(() => mode === 'live' ? baseComments : baseComments.filter((comment) => {
     const haystack = `${comment.original_text || ''} ${comment.cleaned_text || ''} ${comment.channel_name || ''} ${comment.video_title || ''}`.toLowerCase()
     if (query && !haystack.includes(query.toLowerCase())) return false
     if (source !== 'all' && comment.source_type !== source) return false
@@ -48,7 +50,7 @@ export default function CommentExplorerPage() {
     if (quality === 'spam' && !comment.is_suspected_spam) return false
     if (quality === 'eligible' && !comment.embedding_eligible) return false
     return true
-  }), [baseComments, query, source, language, quality])
+  }), [mode, baseComments, query, source, language, quality])
 
   const pageCount = Math.max(1, Math.ceil((mode === 'live' ? liveTotal : filtered.length) / pageSize))
   const visible = mode === 'live'

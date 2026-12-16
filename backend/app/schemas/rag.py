@@ -70,6 +70,9 @@ class ContentRecommendation(BaseModel):
     hook: str = ""
     differentiation_angle: str = ""
     evidence_limitations: str = ""
+    # "llm" for model-written ideas, "template" for the deterministic
+    # fallback used when no model is available.
+    generated_by: Literal["llm", "template"] = "llm"
 
 
 class ChatResponse(BaseModel):

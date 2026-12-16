@@ -1,15 +1,15 @@
+from app.core.config import settings
+from app.services.niche_service import detect_niche_with_fallback
 from app.services.youtube_service import (
     get_channel_details,
     get_recent_videos
 )
 
-from app.services.niche_service import detect_niche
-from app.core.config import settings
-
 
 def analyze_channel(
     channel_input: str,
-    max_videos: int = settings.max_own_videos
+    max_videos: int = settings.max_own_videos,
+    warning_callback=None,
 ):
 
     # Step 1: Fetch channel information
@@ -21,22 +21,18 @@ def analyze_channel(
         max_videos=max_videos
     )
 
-    # Step 3: Extract video titles
-    video_titles = [
-        video["title"]
-        for video in videos
-    ]
-
-    # Step 4: Detect niche using LLM
-    niche = detect_niche(
+    # Step 3: Detect niche using the LLM. If every configured model fails, a
+    # labeled keyword profile is used so collected YouTube data is not lost.
+    niche, warning = detect_niche_with_fallback(
         channel_name=channel["channel_name"],
         description=channel["description"],
-        video_titles=video_titles
+        video_titles=[video["title"] for video in videos],
     )
+    if warning and warning_callback:
+        warning_callback(warning)
 
-    # Step 5: Combine all results
     return {
         "channel": channel,
         "videos": videos,
-        "niche_analysis": niche.model_dump()
+        "niche_analysis": niche,
     }

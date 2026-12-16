@@ -130,7 +130,7 @@ export function WorkspaceProvider({ children }) {
         competitors: result.competitors?.length || 0,
         comments: result.comments?.length || 0,
         status: 'completed',
-      }, ...items].slice(20)
+      }, ...items].slice(0, 20)
       localStorage.setItem('audienceiq-history', JSON.stringify(next))
       return next
     })

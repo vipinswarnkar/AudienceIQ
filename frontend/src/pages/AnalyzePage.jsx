@@ -4,12 +4,25 @@ import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { validateChannel } from '../services/channelApi.js'
 import {
   getAnalysisStatus,
+  retryAnalysis,
   startAnalysis,
 } from '../services/analysisApi.js'
 import StarBorder from '../components/reactbits/StarBorder.jsx'
 import FaultyTerminal from '../components/reactbits/FaultyTerminal.jsx'
 import { SectionHeading } from '../components/ui.jsx'
 import { demoNiche } from '../data/demo/workspace.js'
+
+const STAGE_LABELS = {
+  queued: 'Queued',
+  channel: 'Channel and niche',
+  own_comments: 'Your comments',
+  competitors: 'Competitors',
+  preprocessing: 'Preprocessing',
+  indexing: 'Embeddings and indexing',
+  completed: 'Completed',
+}
+const POLL_INTERVAL_MS = 2000
+const MAX_CONSECUTIVE_POLL_ERRORS = 3
 
 function validYouTubeInput(value) {
   const text = value.trim()
@@ -22,11 +35,13 @@ export default function AnalyzePage() {
   const [preset, setPreset] = useState('standard')
   const [maxOwn, setMaxOwn] = useState(10)
   const [maxCompetitors, setMaxCompetitors] = useState(3)
-  const [maxVideos, setMaxVideos] = useState(3)
+  const [maxVideos, setMaxVideos] = useState(5)
   const [maxComments, setMaxComments] = useState(50)
   const [validation, setValidation] = useState(null)
   const [processing, setProcessing] = useState(false)
   const [progressMessage, setProgressMessage] = useState('Starting audience analysis')
+  const [progress, setProgress] = useState({ stage: 'queued', percent: 0 })
+  const [failedJob, setFailedJob] = useState(null)
 
   const maxPotentialComments =
     maxOwn * maxComments
@@ -73,47 +88,74 @@ export default function AnalyzePage() {
       setValidation({ valid: false, message: started.error.message })
       return
     }
-    setValidation({ valid: true, message: 'Live analysis started and is running.' })
+    setValidation({
+      valid: true,
+      message: started.data.reused_existing_job
+        ? 'An analysis of this channel is already running; showing its progress.'
+        : 'Live analysis started and is running.',
+    })
+    pollAnalysis(started.data.analysis_id)
+  }
 
-    const analysisId = started.data.analysis_id
+  function stopProcessing() {
+    setLoading(false)
+    setProcessing(false)
+  }
+
+  function pollAnalysis(analysisId) {
     let attempts = 0
+    let consecutiveErrors = 0
+    setFailedJob(null)
     const poll = window.setInterval(async () => {
       attempts += 1
       const statusResult = await getAnalysisStatus(analysisId)
       if (statusResult.error) {
+        // A single dropped request should not abandon a running analysis.
+        consecutiveErrors += 1
+        if (consecutiveErrors < MAX_CONSECUTIVE_POLL_ERRORS) return
         window.clearInterval(poll)
-        setLoading(false)
-        setProcessing(false)
-        setValidation({ valid: false, message: statusResult.error.message })
+        stopProcessing()
+        setValidation({ valid: false, message: `${statusResult.error.message}. The analysis may still be running; reopen it from Analysis History.` })
         return
       }
-      setProgressMessage(
-        statusResult.data.status_message
-          || (statusResult.data.status === 'running'
-            ? 'Analysis in progress'
-            : 'Starting audience analysis')
-      )
-      if (statusResult.data.status === 'completed') {
+      consecutiveErrors = 0
+      const status = statusResult.data
+      setProgressMessage(status.status_message || 'Analysis in progress')
+      setProgress({ stage: status.stage || 'queued', percent: status.progress ?? 0 })
+      if (status.status === 'completed') {
         window.clearInterval(poll)
-        setLoading(false)
-        setProcessing(false)
+        stopProcessing()
         setValidation({ valid: true, message: 'Live analysis completed.' })
         await openLiveAnalysis(analysisId)
-      } else if (statusResult.data.status === 'failed') {
+      } else if (status.status === 'failed') {
         window.clearInterval(poll)
-        setLoading(false)
-        setProcessing(false)
+        stopProcessing()
+        setFailedJob({ analysisId, retryable: status.retryable, stage: status.failed_stage })
         setValidation({
           valid: false,
-          message: statusResult.data.warnings?.[0] || 'Live analysis failed.',
+          message: status.error_message || status.warnings?.at(-1) || 'Live analysis failed.',
         })
-      } else if (attempts >= 300) {
+      } else if (attempts >= 450) {
         window.clearInterval(poll)
-        setLoading(false)
-        setProcessing(false)
+        stopProcessing()
         setValidation({ valid: false, message: 'Analysis is still running. It can be reopened from Analysis History.' })
       }
-    }, 2000)
+    }, POLL_INTERVAL_MS)
+  }
+
+  async function retryFailedAnalysis() {
+    if (!failedJob) return
+    setValidation(null)
+    setLoading(true)
+    setProcessing(true)
+    const result = await retryAnalysis(failedJob.analysisId)
+    if (result.error) {
+      stopProcessing()
+      setValidation({ valid: false, message: result.error.message })
+      return
+    }
+    setValidation({ valid: true, message: 'Retrying the AI stages with the YouTube data already collected.' })
+    pollAnalysis(failedJob.analysisId)
   }
 
   if (mode === 'demo') {
@@ -189,6 +231,18 @@ export default function AnalyzePage() {
           </div>
         )}
         {error && <div className="validation-message error">{error}</div>}
+        {failedJob && !processing && (
+          <div className="retry-row">
+            {failedJob.retryable ? (
+              <>
+                <span>Your collected YouTube data was saved. Retry only the failed AI stages without using YouTube quota again.</span>
+                <button className="secondary-button" type="button" onClick={retryFailedAnalysis}>Retry failed stages</button>
+              </>
+            ) : (
+              <span>Failed during {STAGE_LABELS[failedJob.stage] || failedJob.stage || 'an early stage'} before any data was saved. Check the message above and start a new analysis.</span>
+            )}
+          </div>
+        )}
 
         <div className="analysis-settings">
           <label>Analysis preset<select value={preset} onChange={(event) => choosePreset(event.target.value)}><option value="quick">Quick</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label>
@@ -217,7 +271,20 @@ export default function AnalyzePage() {
       {processing && (
         <div className="processing-panel">
           <div className="processing-terminal"><FaultyTerminal tint="#818CF8" scanlineIntensity={0.22} glitchAmount={0.35} flickerAmount={0.15} brightness={0.7} mouseReact={false} pageLoadAnimation={false} className="contained-terminal" /></div>
-          <div><h3>{progressMessage}</h3><p>Real YouTube collection and indexing are running. The status updates as each stage completes.</p></div>
+          <div>
+            <h3>{progressMessage}</h3>
+            <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+              <div className="progress-fill" style={{ width: `${progress.percent}%` }} />
+            </div>
+            <ol className="stage-list">
+              {['channel', 'own_comments', 'competitors', 'preprocessing', 'indexing'].map((stage) => {
+                const order = ['queued', 'channel', 'own_comments', 'competitors', 'preprocessing', 'indexing', 'completed']
+                const state = order.indexOf(progress.stage) > order.indexOf(stage) ? 'done' : progress.stage === stage ? 'active' : 'pending'
+                return <li key={stage} className={state}>{STAGE_LABELS[stage]}</li>
+              })}
+            </ol>
+            <p>{progress.percent}% · Real YouTube collection and indexing are running. Collected data is saved before the AI stages, so a model failure can be retried.</p>
+          </div>
         </div>
       )}
     </div>

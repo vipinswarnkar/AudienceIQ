@@ -8,7 +8,14 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.database.analysis_database import AnalysisRecord, AnalysisSessionLocal
-from app.services.llm_service import get_llm
+from app.services.llm_service import (
+    INVALID_RESPONSE,
+    LLMError,
+    extract_json,
+    get_llm,
+    invoke_llm,
+    invoke_structured,
+)
 from app.services.retrieval_service import retrieve_knowledge
 from app.services.video_index_service import (
     get_videos_collection,
@@ -94,19 +101,37 @@ def retrieve_evidence(
     )
 
 
+_IDEA_REQUEST_PATTERN = re.compile(
+    r"\b(suggest(?:ions?)?|recommend(?:ations?)?|brainstorm|generate|"
+    r"(?:video|content|topic|new) ideas?|ideas? for|"
+    r"give me (?:\d+\s+)?(?:\w+\s+)?(?:ideas?|topics?)|"
+    r"what should i (?:make|create|cover|post|upload|film|record|do)|"
+    r"what (?:to|can i|could i) (?:make|create|cover|post|upload) next|"
+    r"next (?:video|topic|upload|episode)|follow[- ]?up videos?|"
+    r"topics? (?:to|i should|worth) (?:make|cover|explore)|"
+    r"(?:want|like) to see next|what (?:do|would) (?:my )?"
+    r"(?:viewers|audience|subscribers) (?:want|like|enjoy) next)\b",
+    re.IGNORECASE,
+)
+_NUMERICAL_PATTERN = re.compile(
+    r"\b(how many|how much|number of|count|total|average|statistics?|"
+    r"percentage|percent|ratio|most (?:viewed|liked|commented)|"
+    r"least (?:viewed|liked|commented))\b",
+    re.IGNORECASE,
+)
+
+
 def route_query_intent(question: str) -> str:
+    """Route a question to a response strategy.
+
+    Idea requests are checked first: earlier versions sent any question
+    mentioning "comments", "views" or "likes" to the statistics path, so
+    "Suggest video ideas based on my comments" never produced ideas.
+    """
     lowered = question.casefold()
-    if re.search(
-        r"\b(how many|number of|count|total|average|average|statistics|"
-        r"statistic|percentage|percent|subscriber|views?|likes?|comments?)\b",
-        lowered,
-    ):
+    idea_request = bool(_IDEA_REQUEST_PATTERN.search(lowered))
+    if not idea_request and _NUMERICAL_PATTERN.search(lowered):
         return "numerical"
-    idea_request = bool(re.search(
-        r"\b(suggest|recommend|give me|generate|brainstorm|"
-        r"what should i (?:make|create|cover))\b",
-        lowered,
-    ) or re.search(r"\b(video ideas|content ideas|follow[- ]?up videos)\b", lowered))
     if (
         re.search(r"\b(competitor|competitors|competition|rival)\b", lowered)
         and not idea_request
@@ -433,7 +458,11 @@ def build_rag_prompt(
         )
     elif intent == "content_recommendation":
         instruction = (
-            "Generate personalized content ideas even when explicit requests are absent. "
+            "Generate 5 to 8 personalized content ideas. Explicit viewer requests are "
+            "often absent from comment samples: when they are, still return ideas using "
+            "the other bases (preference, continuation, competitor, niche) and never "
+            "return an empty list. Do not repeat an existing upload title unless the idea "
+            "is clearly a follow-up or new variation. "
             "Use this evidence hierarchy: audience_demand for explicit requests; "
             "audience_preference for appreciation-supported extensions; content_continuation "
             "for the creator's existing uploads; competitor_inspired for differentiated "
@@ -532,11 +561,7 @@ def generate_answer(
     question = validate_question(question)
     prompt = build_rag_prompt(context, question, intent, channel_context)
 
-    model = llm or get_llm()
-    response = model.invoke(prompt)
-    if hasattr(response, "content"):
-        return str(response.content).strip()
-    return str(response).strip()
+    return invoke_llm(prompt, llm=llm).text
 
 
 def run_rag(
@@ -581,6 +606,12 @@ def run_rag(
             "No sufficiently relevant indexed audience evidence was retrieved from "
             "this collected sample. A grounded conclusion cannot be made."
         )
+        if intent == "audience_evidence":
+            answer += (
+                " This only means no matching comment was found, not that viewers "
+                "have no interests. For ideas that do not need explicit requests, ask "
+                "\"What should I create next?\""
+            )
         return {
             "answer": answer,
             "citations": [],
@@ -594,6 +625,18 @@ def run_rag(
 
     context = construct_context(evidence)
     channel_context = build_channel_context(analysis)
+
+    if intent == "content_recommendation":
+        return _run_recommendations(
+            rewritten_question,
+            context,
+            channel_context,
+            evidence,
+            analysis,
+            warnings,
+            llm,
+        )
+
     answer = generate_answer(
         rewritten_question,
         context,
@@ -601,93 +644,7 @@ def run_rag(
         intent=intent,
         channel_context=channel_context,
     )
-    recommendations = []
-    citations: list[dict[str, Any]] = []
-    if intent == "content_recommendation":
-        basis_evidence = recommendation_evidence_types(evidence, analysis)
-        fallback_order = (
-            "audience_preference",
-            "content_continuation",
-            "competitor_inspired",
-            "niche_based",
-        )
-        try:
-            parsed = json.loads(answer)
-            raw_items = parsed.get("recommendations", [])
-            allowed_basis = {
-                "audience_demand",
-                "audience_preference",
-                "content_continuation",
-                "competitor_inspired",
-                "niche_based",
-            }
-            valid_evidence_ids = {
-                f"[{item['evidence_id']}]" for item in evidence
-            }
-            for item in raw_items:
-                if not isinstance(item, dict) or item.get("basis") not in allowed_basis:
-                    continue
-                references = [
-                    reference
-                    for reference in item.get("evidence_references", [])
-                    if reference in valid_evidence_ids
-                ]
-                requested_basis = item["basis"]
-                supporting_ids = basis_evidence[requested_basis]
-                has_supporting_signal = (
-                    bool(supporting_ids & set(references))
-                    if requested_basis in {
-                        "audience_demand",
-                        "audience_preference",
-                    }
-                    else bool(supporting_ids)
-                )
-                if not has_supporting_signal:
-                    requested_basis = next(
-                        (
-                            candidate
-                            for candidate in fallback_order
-                            if basis_evidence[candidate]
-                        ),
-                        "",
-                    )
-                if not requested_basis:
-                    continue
-                recommendations.append({
-                    "title": str(item.get("title") or ""),
-                    "topic": str(item.get("topic") or ""),
-                    "format": str(item.get("format") or ""),
-                    "description": str(item.get("description") or ""),
-                    "why_it_fits": str(item.get("why_it_fits") or ""),
-                    "basis": requested_basis,
-                    "evidence_references": references,
-                    "hook": str(item.get("hook") or ""),
-                    "differentiation_angle": str(
-                        item.get("differentiation_angle") or ""
-                    ),
-                    "evidence_limitations": str(
-                        item.get("evidence_limitations") or ""
-                    ),
-                })
-        except (json.JSONDecodeError, AttributeError, TypeError):
-            recommendations = []
-        if recommendations:
-            reference_text = " ".join(
-                reference
-                for item in recommendations
-                for reference in item["evidence_references"]
-            )
-            _, citations = validate_citations(reference_text, evidence)
-            answer = (
-                "The collected comments and channel context support the following "
-                "personalized content ideas. Recommendation basis labels distinguish "
-                "observed audience signals from creative suggestions."
-            )
-        else:
-            answer, citations = validate_citations(answer, evidence)
-    else:
-        answer, citations = validate_citations(answer, evidence)
-
+    answer, citations = validate_citations(answer, evidence)
     return {
         "answer": answer,
         "citations": citations,
@@ -696,6 +653,279 @@ def run_rag(
         "warnings": warnings,
         "status": "completed",
         "intent": intent,
+        "recommendations": [],
+    }
+
+
+RECOMMENDATION_BASES = (
+    "audience_demand",
+    "audience_preference",
+    "content_continuation",
+    "competitor_inspired",
+    "niche_based",
+)
+BASIS_LABELS = {
+    "audience_demand": "explicit audience requests",
+    "audience_preference": "what viewers appreciate",
+    "content_continuation": "your existing uploads",
+    "competitor_inspired": "competitor videos",
+    "niche_based": "your channel niche (creative suggestion)",
+}
+
+
+def _parse_recommendation_payload(text: str) -> list[dict[str, Any]]:
+    parsed = extract_json(text)
+    if isinstance(parsed, dict):
+        items = parsed.get("recommendations")
+    else:
+        items = parsed
+    if not isinstance(items, list):
+        raise LLMError(INVALID_RESPONSE, "Missing 'recommendations' array.")
+    return [item for item in items if isinstance(item, dict)]
+
+
+def validate_recommendations(
+    raw_items: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    analysis: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Keep only well-formed ideas and re-label any unsupported basis.
+
+    An idea may claim ``audience_demand`` or ``audience_preference`` only if it
+    cites a retrieved own-channel comment that actually shows that signal;
+    otherwise it is downgraded to the strongest basis the data supports. The
+    final tier, ``niche_based``, is always available because it is labeled
+    as a creative suggestion rather than evidence.
+    """
+    basis_evidence = recommendation_evidence_types(evidence, analysis)
+    basis_evidence["niche_based"] = {"available"}
+    fallback_order = (
+        "audience_preference",
+        "content_continuation",
+        "competitor_inspired",
+        "niche_based",
+    )
+    valid_evidence_ids = {f"[{item['evidence_id']}]" for item in evidence}
+    recommendations = []
+    for item in raw_items:
+        basis = item.get("basis")
+        if basis not in RECOMMENDATION_BASES or not str(item.get("title") or "").strip():
+            continue
+        raw_references = item.get("evidence_references") or []
+        if not isinstance(raw_references, list):
+            raw_references = []
+        references = [
+            str(reference)
+            for reference in raw_references
+            if str(reference) in valid_evidence_ids
+        ]
+        supporting_ids = basis_evidence[basis]
+        has_supporting_signal = (
+            bool(supporting_ids & set(references))
+            if basis in {"audience_demand", "audience_preference"}
+            else bool(supporting_ids)
+        )
+        if not has_supporting_signal:
+            basis = next(
+                candidate
+                for candidate in fallback_order
+                if basis_evidence[candidate]
+                and (
+                    candidate != "audience_preference"
+                    or basis_evidence[candidate] & set(references)
+                )
+            )
+        recommendations.append({
+            "title": str(item.get("title") or ""),
+            "topic": str(item.get("topic") or ""),
+            "format": str(item.get("format") or ""),
+            "description": str(item.get("description") or ""),
+            "why_it_fits": str(item.get("why_it_fits") or ""),
+            "basis": basis,
+            "evidence_references": references,
+            "hook": str(item.get("hook") or ""),
+            "differentiation_angle": str(item.get("differentiation_angle") or ""),
+            "evidence_limitations": str(item.get("evidence_limitations") or ""),
+            "generated_by": "llm",
+        })
+    return recommendations
+
+
+def template_recommendations(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """Deterministic ideas used only when no LLM answer is available.
+
+    They are built from the channel's own uploads, competitor uploads and
+    niche keywords, and are labeled ``generated_by="template"``.
+    """
+    limitation = (
+        "Template-based suggestion created without the AI model, from channel "
+        "metadata only. Not evidence of audience demand."
+    )
+    niche = analysis.get("niche_analysis") or {}
+    content_format = (
+        niche.get("content_style")
+        if niche.get("content_style") and niche.get("content_style") != "Unknown"
+        else "Video"
+    )
+    ideas: list[dict[str, Any]] = []
+
+    own_videos = sorted(
+        analysis.get("own_videos") or [],
+        key=lambda video: int(video.get("view_count") or 0),
+        reverse=True,
+    )
+    for video in own_videos[:2]:
+        title = str(video.get("title") or "").strip()
+        if not title:
+            continue
+        ideas.append({
+            "title": f"Follow-up: going deeper on \"{title[:80]}\"",
+            "topic": title,
+            "format": content_format,
+            "description": "Extend one of your best-performing analyzed uploads with a new angle, example or update.",
+            "why_it_fits": (
+                f"Builds on an existing upload with {int(video.get('view_count') or 0):,} views "
+                "in the analyzed sample."
+            ),
+            "basis": "content_continuation",
+            "evidence_references": [],
+            "hook": "Open with what changed or what viewers missed last time.",
+            "differentiation_angle": "A sequel that answers what the first video left open.",
+            "evidence_limitations": limitation,
+            "generated_by": "template",
+        })
+
+    competitor_videos = [
+        (competitor.get("channel_name") or "a competitor", video)
+        for competitor in analysis.get("competitors") or []
+        for video in competitor.get("recent_videos") or []
+    ]
+    competitor_videos.sort(key=lambda pair: int(pair[1].get("view_count") or 0), reverse=True)
+    for channel_name, video in competitor_videos[:1]:
+        ideas.append({
+            "title": f"Your own angle on a topic {channel_name} covered",
+            "topic": str(video.get("title") or ""),
+            "format": content_format,
+            "description": "Cover the same subject from your channel's perspective instead of copying the format.",
+            "why_it_fits": "A competitor in your niche covered this topic in the analyzed sample.",
+            "basis": "competitor_inspired",
+            "evidence_references": [],
+            "hook": "Start with the part most videos on this topic skip.",
+            "differentiation_angle": "Use your own style and examples; do not reuse the competitor's title.",
+            "evidence_limitations": limitation,
+            "generated_by": "template",
+        })
+
+    keywords: list[str] = []
+    for keyword in [*(niche.get("sub_niches") or []), *(niche.get("search_keywords") or [])]:
+        keyword = str(keyword).strip()
+        if keyword and keyword != "Unknown" and keyword.casefold() not in {k.casefold() for k in keywords}:
+            keywords.append(keyword)
+    templates = (
+        ("Beginner's guide to {k}", "A clear starting point for new viewers interested in {k}."),
+        ("Common mistakes people make with {k}", "A practical list of pitfalls and how to avoid them."),
+        ("{k}: myths vs facts", "Address misconceptions around {k} in your channel's style."),
+    )
+    for keyword, (title_template, description_template) in zip(keywords, templates):
+        ideas.append({
+            "title": title_template.format(k=keyword),
+            "topic": keyword,
+            "format": content_format,
+            "description": description_template.format(k=keyword),
+            "why_it_fits": f"\"{keyword}\" is part of the channel's detected niche.",
+            "basis": "niche_based",
+            "evidence_references": [],
+            "hook": f"Ask the viewer one question about {keyword} they probably can't answer yet.",
+            "differentiation_angle": "Anchor it in examples from your own uploads.",
+            "evidence_limitations": limitation,
+            "generated_by": "template",
+        })
+    return ideas
+
+
+def recommendation_summary(recommendations: list[dict[str, Any]]) -> str:
+    counts: dict[str, int] = {}
+    for item in recommendations:
+        counts[item["basis"]] = counts.get(item["basis"], 0) + 1
+    parts = [
+        f"{count} from {BASIS_LABELS[basis]}"
+        for basis, count in sorted(
+            counts.items(), key=lambda pair: RECOMMENDATION_BASES.index(pair[0])
+        )
+    ]
+    summary = (
+        f"Here are {len(recommendations)} content ideas: " + ", ".join(parts) + "."
+    )
+    if "audience_demand" not in counts:
+        summary += (
+            " No explicit viewer requests were found in the retrieved comments, so "
+            "these ideas come from other signals. Each card's basis label shows what "
+            "it is based on; creative suggestions are not proven audience demand."
+        )
+    return summary
+
+
+def _run_recommendations(
+    question: str,
+    context: str,
+    channel_context: str,
+    evidence: list[dict[str, Any]],
+    analysis: dict[str, Any],
+    warnings: list[str],
+    llm=None,
+) -> dict[str, Any]:
+    prompt = build_rag_prompt(
+        context, validate_question(question), "content_recommendation", channel_context
+    )
+    recommendations: list[dict[str, Any]] = []
+    status = "completed"
+    try:
+        raw_items, _model = invoke_structured(prompt, _parse_recommendation_payload, llm=llm)
+        recommendations = validate_recommendations(raw_items, evidence, analysis)
+    except LLMError as error:
+        warnings.append(
+            f"The AI model could not generate ideas ({error.kind}); "
+            "template-based ideas from your channel data are shown instead."
+        )
+        status = "degraded"
+    if not recommendations:
+        recommendations = template_recommendations(analysis)
+        if status == "completed":
+            warnings.append(
+                "The AI model returned no usable ideas; template-based ideas from "
+                "your channel data are shown instead."
+            )
+            status = "degraded"
+
+    if not recommendations:
+        return {
+            "answer": (
+                "No ideas could be generated: the AI model is unavailable and this "
+                "analysis has no channel niche, uploads or competitor data to build on."
+            ),
+            "citations": [],
+            "retrieved_evidence": evidence,
+            "retrieved_count": len(evidence),
+            "warnings": warnings,
+            "status": "insufficient_evidence",
+            "intent": "content_recommendation",
+            "recommendations": [],
+        }
+
+    reference_text = " ".join(
+        reference
+        for item in recommendations
+        for reference in item["evidence_references"]
+    )
+    _, citations = validate_citations(reference_text, evidence)
+    return {
+        "answer": recommendation_summary(recommendations),
+        "citations": citations,
+        "retrieved_evidence": evidence,
+        "retrieved_count": len(evidence),
+        "warnings": warnings,
+        "status": status,
+        "intent": "content_recommendation",
         "recommendations": recommendations,
     }
 
