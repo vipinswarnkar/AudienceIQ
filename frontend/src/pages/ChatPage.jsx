@@ -115,7 +115,7 @@ export default function ChatPage() {
           {messages.map((message, index) => (
             <div className={`chat-message ${message.role}`} key={index}>
               <div className="message-meta">{message.role === 'assistant' ? (mode === 'demo' ? 'AudienceIQ demo' : 'AudienceIQ live') : 'You'}{message.role === 'assistant' && <button type="button" aria-label="Copy response" onClick={() => navigator.clipboard?.writeText(message.content)}><Copy size={14} /></button>}</div>
-              <p>{message.content}</p>
+              <FormattedText text={message.content} />
               {message.warnings?.map((warning) => <small className="chat-warning" key={warning}>{warning}</small>)}
               {message.brief && <BriefView brief={message.brief} />}
               {message.recommendations?.length > 0 && (
@@ -163,6 +163,25 @@ export default function ChatPage() {
           </div>
         ))}
       </aside>
+    </div>
+  )
+}
+
+// Minimal formatting for AI answers: **bold** and "- " bullet lines.
+function FormattedText({ text }) {
+  const lines = String(text || '').split('\n')
+  const inline = (line) => line.split(/(\*\*[^*]+\*\*)/g).map((part, index) => (
+    part.startsWith('**') && part.endsWith('**') ? <b key={index}>{part.slice(2, -2)}</b> : part
+  ))
+  return (
+    <div className="formatted-text">
+      {lines.map((line, index) => {
+        const trimmed = line.trim()
+        if (!trimmed) return <div className="formatted-gap" key={index} />
+        if (/^[-*•]\s+/.test(trimmed)) return <p className="formatted-bullet" key={index}>• {inline(trimmed.replace(/^[-*•]\s+/, ''))}</p>
+        if (/^#{1,4}\s+/.test(trimmed)) return <p key={index}><b>{trimmed.replace(/^#{1,4}\s+/, '')}</b></p>
+        return <p key={index}>{inline(line)}</p>
+      })}
     </div>
   )
 }

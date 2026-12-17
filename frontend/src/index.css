@@ -366,3 +366,6 @@ html[data-reduced-motion="true"] *::after {
 .preset-choice { border: 1px solid var(--border); background: var(--background-secondary); color: var(--text-secondary); border-radius: 999px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
 .preset-choice.active { border-color: var(--primary); color: #c7d2fe; background: rgba(129,140,248,.12); }
 .architecture-row.live b { color: var(--success); background: rgba(52,211,153,.08); }
+.formatted-text p { margin: 0 0 4px; }
+.formatted-text .formatted-bullet { padding-left: 10px; }
+.formatted-gap { height: 6px; }

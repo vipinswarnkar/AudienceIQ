@@ -76,3 +76,22 @@ def test_settings_endpoint_returns_presets_without_secrets():
     assert data["presets"]["standard"]["max_videos"] == 10
     assert data["maximums"]["max_comments_per_video"] == 100
     assert "key" not in str(data).casefold()
+
+
+def test_model_answers_with_stored_facts_and_own_suggestions(monkeypatch):
+    monkeypatch.setattr(rag, "load_analysis_context", lambda _dataset: ANALYSIS)
+    monkeypatch.setattr(rag, "ensure_existing_videos_indexed", lambda *a, **k: None)
+    monkeypatch.setattr(rag, "retrieve_evidence", lambda *a, **k: {"results": [], "warnings": []})
+    monkeypatch.setattr(rag, "add_evidence_ids", lambda _r: [])
+    prompts = []
+
+    class Llm:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return type("R", (), {"content": "**What your audience says** Nostalgia leads [C1].\n**My suggestions** Try a school reunion sketch."})()
+
+    result = rag.run_rag("What emotions do my viewers express most?", "dataset", llm=Llm())
+    assert "nostalgia: 12 of 40" in prompts[0]  # exact counts given to the model
+    assert "My suggestions" in prompts[0]  # model is asked for its own ideas too
+    assert "school reunion" in result["answer"]
+    assert result["citations"] and result["status"] == "completed"

@@ -337,9 +337,10 @@ def test_empty_model_answer_falls_back_to_templates(monkeypatch):
 
 def test_explicit_request_question_points_to_idea_question(monkeypatch):
     _no_retrieval(monkeypatch, SYNTHETIC_ANALYSIS)
-    result = rag_service.run_rag("What has my audience requested?", "dataset", llm=ScriptedLlm())
-    assert result["status"] == "insufficient_evidence"
-    assert "What should I create next?" in result["answer"]
+    llm = ScriptedLlm("Nobody asked for a specific video yet. My suggestions: ...")
+    result = rag_service.run_rag("What has my audience requested?", "dataset", llm=llm)
+    assert any("not audience evidence" in w for w in result["warnings"])
+    assert any("What should I create next?" in p for p in llm.prompts)
 
 
 # ---------------------------------------------------------------- collection

@@ -128,14 +128,24 @@ def test_insufficient_evidence(monkeypatch):
         lambda *args, **kwargs: {"warnings": [], "results": []},
     )
 
+    prompts = []
+
+    class Llm:
+        def invoke(self, prompt):
+            prompts.append(prompt)
+            return type("R", (), {"content": "No viewer asked for a topic yet. My suggestions: ..."})()
+
     result = rag_service.run_rag(
         "What topics are viewers requesting?",
         "unknown_dataset",
+        llm=Llm(),
     )
 
-    assert result["status"] == "insufficient_evidence"
+    # No evidence: the model still answers, told plainly that no comment matched.
     assert result["retrieved_count"] == 0
-    assert "grounded conclusion" in result["answer"]
+    assert "NO MATCHING COMMENTS WERE FOUND" in prompts[0]
+    assert any("not audience evidence" in w for w in result["warnings"])
+    assert result["citations"] == []
 
 
 def test_rewrite_follow_up_question():
