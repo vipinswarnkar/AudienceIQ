@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 
 from app.core.config import settings
-from app.services.llm_service import LLMError, extract_json, invoke_structured
+from app.services.llm_service import LLMError, extract_json, invoke_structured, run_parallel
 
 logger = logging.getLogger(__name__)
 
@@ -360,16 +360,27 @@ def annotate_themes(themes: list[dict], channel_name: str, llm: Any = None) -> t
     comment_labels: dict[str, dict] = {}
     batch_size = max(1, settings.themes_per_llm_call)
     to_annotate = themes[: settings.max_llm_themes]
-    for start in range(0, len(to_annotate), batch_size):
-        batch = to_annotate[start:start + batch_size]
+    batches = [to_annotate[i:i + batch_size] for i in range(0, len(to_annotate), batch_size)]
+
+    def name_batch(batch: list[dict]):
         try:
-            reply, model = invoke_structured(_theme_prompt(batch, channel_name), _parse_theme_reply, llm=llm)
+            return invoke_structured(_theme_prompt(batch, channel_name), _parse_theme_reply, llm=llm)
         except LLMError as error:
-            warnings.append(
-                f"Audience theme naming used rules only for {len(to_annotate) - start} theme(s); "
-                f"the AI model failed ({error.kind})."
-            )
-            break
+            return error
+
+    # Batches are independent, so they run in parallel instead of one by one.
+    outcomes = run_parallel([lambda b=batch: name_batch(b) for batch in batches])
+    failed = [(batch, outcome) for batch, outcome in zip(batches, outcomes) if isinstance(outcome, LLMError)]
+    if failed:
+        kinds = sorted({outcome.kind for _, outcome in failed})
+        warnings.append(
+            f"Audience theme naming used rules only for {sum(len(b) for b, _ in failed)} theme(s); "
+            f"the AI model failed ({', '.join(kinds)})."
+        )
+    for batch, outcome in zip(batches, outcomes):
+        if isinstance(outcome, LLMError):
+            continue
+        reply, model = outcome
         by_id = {str(item.get("theme_id")): item for item in reply["themes"] if isinstance(item, dict)}
         for theme in batch:
             item = by_id.get(theme["theme_id"])

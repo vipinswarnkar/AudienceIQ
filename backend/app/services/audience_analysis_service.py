@@ -14,6 +14,7 @@ from app.services.competitor_service import (
 from app.services.audience_signal_service import analyze_audience_signals
 from app.services.channel_dna_service import build_channel_dna
 from app.services.opportunity_service import generate_opportunities
+from app.services.llm_service import llm_time_budget, run_parallel
 from app.services.embedding_service import get_embedding_model
 from app.services.niche_service import (
     NICHE_SOURCE_HEURISTIC,
@@ -426,33 +427,40 @@ def build_intelligence(
     rule-based result, never a failed analysis.
     """
     warnings = warnings if warnings is not None else []
-    _report(progress_callback, "intelligence", "Building Channel DNA")
-    channel_dna, dna_warnings = build_channel_dna(
-        collected.get("channel") or {},
-        collected.get("niche_analysis") or {},
-        collected.get("own_videos") or [],
-        llm=llm,
-    )
-    warnings.extend(dna_warnings)
+    budget = settings.intelligence_ai_budget_seconds
+    _report(progress_callback, "intelligence", "Building Channel DNA and finding audience themes", 92)
 
-    _report(progress_callback, "intelligence", "Finding audience themes and emotions", 93)
-    audience_signals, signal_warnings = analyze_audience_signals(
-        processed_comments,
-        dataset_id,
-        channel_name=(collected.get("channel") or {}).get("channel_name", ""),
-        use_vector_store=use_vector_store,
-        llm=llm,
-    )
+    # Channel DNA and audience themes do not depend on each other, so their AI
+    # calls run at the same time. Both share one time budget; anything the
+    # model has not finished by then falls back to rule-based results.
+    with llm_time_budget(budget * 0.6):
+        (channel_dna, dna_warnings), (audience_signals, signal_warnings) = run_parallel([
+            lambda: build_channel_dna(
+                collected.get("channel") or {},
+                collected.get("niche_analysis") or {},
+                collected.get("own_videos") or [],
+                llm=llm,
+            ),
+            lambda: analyze_audience_signals(
+                processed_comments,
+                dataset_id,
+                channel_name=(collected.get("channel") or {}).get("channel_name", ""),
+                use_vector_store=use_vector_store,
+                llm=llm,
+            ),
+        ], max_workers=2)
+    warnings.extend(dna_warnings)
     warnings.extend(signal_warnings)
 
     _report(progress_callback, "intelligence", "Turning audience signals into content opportunities", 96)
-    opportunities, opportunity_warnings = generate_opportunities(
-        audience_signals,
-        channel_dna,
-        collected.get("own_videos") or [],
-        collected.get("competitors") or [],
-        llm=llm,
-    )
+    with llm_time_budget(budget * 0.4):
+        opportunities, opportunity_warnings = generate_opportunities(
+            audience_signals,
+            channel_dna,
+            collected.get("own_videos") or [],
+            collected.get("competitors") or [],
+            llm=llm,
+        )
     warnings.extend(opportunity_warnings)
     return {
         "channel_dna": channel_dna,
