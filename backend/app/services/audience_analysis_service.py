@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from typing import Any, Callable
 from datetime import datetime, timezone
 import uuid
@@ -428,6 +429,7 @@ def build_intelligence(
     """
     warnings = warnings if warnings is not None else []
     budget = settings.intelligence_ai_budget_seconds
+    started = time.monotonic()
     _report(progress_callback, "intelligence", "Building Channel DNA and finding audience themes", 92)
 
     # Channel DNA and audience themes do not depend on each other, so their AI
@@ -451,6 +453,7 @@ def build_intelligence(
         ], max_workers=2)
     warnings.extend(dna_warnings)
     warnings.extend(signal_warnings)
+    logger.info("Channel DNA and audience themes took %.1f s", time.monotonic() - started)
 
     _report(progress_callback, "intelligence", "Turning audience signals into content opportunities", 96)
     with llm_time_budget(budget * 0.4):
@@ -462,6 +465,7 @@ def build_intelligence(
             llm=llm,
         )
     warnings.extend(opportunity_warnings)
+    logger.info("Audience intelligence stage took %.1f s in total", time.monotonic() - started)
     return {
         "channel_dna": channel_dna,
         "audience_signals": audience_signals,

@@ -10,6 +10,7 @@ import contextvars
 import json
 import logging
 import re
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -152,13 +153,40 @@ def _response_text(response: Any) -> str:
     return str(response).strip()
 
 
+def _call_with_deadline(function: Callable[[], Any], seconds: float) -> Any:
+    """Run ``function`` but stop waiting after ``seconds`` of wall-clock time.
+
+    The HTTP client's own timeout only fires when the connection goes quiet.
+    Some providers keep a slow request alive by sending keep-alive bytes, so
+    a single call could otherwise block for many minutes. The abandoned call
+    finishes in a daemon thread and its result is discarded.
+    """
+    outcome: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            outcome["value"] = function()
+        except BaseException as error:  # noqa: BLE001 - re-raised in the caller
+            outcome["error"] = error
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="llm-call", daemon=True).start()
+    if not done.wait(seconds):
+        raise TimeoutError(f"No complete answer from the model within {seconds:.0f} s")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
 def _invoke_with_retries(llm: Any, prompt: Any, model: str) -> str:
     attempts = max(0, settings.llm_max_retries) + 1
     last_error: LLMError | None = None
     for attempt in range(attempts):
         _check_budget(model)
         try:
-            return _response_text(llm.invoke(prompt))
+            return _response_text(_call_with_deadline(lambda: llm.invoke(prompt), _request_timeout() + 2))
         except Exception as error:  # noqa: BLE001 - classified below
             kind = classify_llm_exception(error)
             last_error = LLMError(kind, f"{kind} from model '{model}': {error}", model)
