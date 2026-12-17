@@ -281,7 +281,7 @@ def test_missing_audience_evidence_does_not_invent_demand(monkeypatch):
         "retrieve_evidence",
         lambda *args, **kwargs: {"warnings": [], "results": []},
     )
-    llm = FakeLlm("This should not be called.")
+    llm = FakeLlm("No comment asked for an AI video [C9]. My suggestions: try a beginner explainer.")
 
     result = rag_service.run_rag(
         "Did my audience request a video about AI?",
@@ -289,9 +289,10 @@ def test_missing_audience_evidence_does_not_invent_demand(monkeypatch):
         llm=llm,
     )
 
-    assert result["status"] == "insufficient_evidence"
-    assert "no sufficiently relevant indexed audience evidence" in result["answer"].lower()
-    assert llm.last_prompt == ""
+    assert "NO MATCHING COMMENTS WERE FOUND" in llm.last_prompt
+    assert any("not audience evidence" in w for w in result["warnings"])
+    # A made-up citation is stripped, so no fake evidence reaches the user.
+    assert result["citations"] == []
 
 
 def test_numerical_questions_use_dataset_values_without_llm(monkeypatch):
