@@ -6,10 +6,12 @@ handled in one place and surfaced as a typed ``LLMError``.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, TypeVar
 
@@ -59,6 +61,36 @@ class LLMResult:
     model: str
 
 
+# Monotonic time after which AI calls in the current context give up at once.
+_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar("llm_deadline", default=None)
+
+
+@contextmanager
+def llm_time_budget(seconds: float | None):
+    """Limit the total time AI calls may take inside this block.
+
+    Calls that start after the budget is used raise ``LLMError(TIMEOUT)``
+    immediately, and each request's timeout is cut to the time left, so a slow
+    free model cannot hold an analysis for many minutes.
+    """
+    token = _deadline.set(time.monotonic() + seconds if seconds and seconds > 0 else None)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def _time_left() -> float | None:
+    deadline = _deadline.get()
+    return None if deadline is None else deadline - time.monotonic()
+
+
+def _check_budget(model: str | None = None) -> None:
+    left = _time_left()
+    if left is not None and left <= 1:
+        raise LLMError(TIMEOUT, "The AI time budget for this step was used up.", model)
+
+
 def get_llm(model: str | None = None) -> ChatOpenAI:
     """Build a chat client. Retries are handled by ``invoke_llm``."""
     if not settings.llm_base_url or not (model or settings.llm_model):
@@ -72,9 +104,16 @@ def get_llm(model: str | None = None) -> ChatOpenAI:
         api_key=settings.llm_api_key or "not-set",
         base_url=settings.llm_base_url,
         temperature=settings.llm_temperature,
-        timeout=settings.llm_timeout_seconds,
+        timeout=_request_timeout(),
         max_retries=0,
     )
+
+
+def _request_timeout() -> float:
+    left = _time_left()
+    if left is None:
+        return settings.llm_timeout_seconds
+    return max(1.0, min(settings.llm_timeout_seconds, left))
 
 
 def classify_llm_exception(error: BaseException) -> str:
@@ -117,6 +156,7 @@ def _invoke_with_retries(llm: Any, prompt: Any, model: str) -> str:
     attempts = max(0, settings.llm_max_retries) + 1
     last_error: LLMError | None = None
     for attempt in range(attempts):
+        _check_budget(model)
         try:
             return _response_text(llm.invoke(prompt))
         except Exception as error:  # noqa: BLE001 - classified below
@@ -128,7 +168,11 @@ def _invoke_with_retries(llm: Any, prompt: Any, model: str) -> str:
             )
             if kind not in TRANSIENT_KINDS or attempt == attempts - 1:
                 break
-            time.sleep(settings.llm_retry_backoff_seconds * (2 ** attempt))
+            delay = settings.llm_retry_backoff_seconds * (2 ** attempt)
+            left = _time_left()
+            if left is not None and left <= delay + 1:
+                break
+            time.sleep(delay)
     assert last_error is not None
     raise last_error
 
@@ -154,6 +198,8 @@ def invoke_llm(prompt: Any, llm: Any = None) -> LLMResult:
 
     errors: list[LLMError] = []
     for model in models:
+        if errors and (_time_left() or 1e9) <= 1:
+            break
         try:
             return LLMResult(_invoke_with_retries(get_llm(model), prompt, model), model)
         except LLMError as error:
@@ -200,6 +246,7 @@ def invoke_structured(
         return parse(result.text), result.model
     except Exception as first_error:  # noqa: BLE001
         logger.warning("Invalid structured LLM response, retrying once: %s", first_error)
+    _check_budget(result.model)
     repair_prompt = (
         f"{prompt}\n\nYour previous reply could not be parsed. Reply again with "
         "only the requested JSON, no markdown fences and no commentary."
@@ -244,3 +291,15 @@ def check_llm_connection() -> dict[str, Any]:
         report["models"].append(entry)
     report["ok"] = report["active_model"] is not None
     return report
+
+
+def run_parallel(functions: list[Callable[[], T]], max_workers: int | None = None) -> list[T]:
+    """Run AI calls concurrently, keeping the caller's time budget in each thread."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if len(functions) <= 1:
+        return [function() for function in functions]
+    workers = max(1, min(max_workers or settings.llm_max_concurrency, len(functions)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="llm") as pool:
+        futures = [pool.submit(contextvars.copy_context().run, function) for function in functions]
+        return [future.result() for future in futures]

@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 2
     llm_retry_backoff_seconds: float = 1.0
+    # Total seconds the analysis may spend on optional AI naming/ideas. When it
+    # runs out, the remaining parts use rule-based results so the job finishes.
+    intelligence_ai_budget_seconds: float = 150.0
+    # Parallel AI calls during analysis (lower it if your provider rate limits).
+    llm_max_concurrency: int = 3
 
     # YouTube
     youtube_api_key: str = ""
