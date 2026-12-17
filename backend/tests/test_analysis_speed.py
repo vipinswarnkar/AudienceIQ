@@ -70,3 +70,21 @@ def test_theme_batches_are_named_in_parallel(monkeypatch):
     assert time.monotonic() - started < 0.8
     assert peak[0] >= 2
     assert {t["title"] for t in themes} == {"Named T1", "Named T2", "Named T3"}
+
+
+def test_hard_deadline_stops_a_call_that_never_returns(monkeypatch):
+    """Providers that send keep-alive bytes never trip the HTTP timeout."""
+    monkeypatch.setattr(settings, "llm_max_retries", 0)
+    monkeypatch.setattr(settings, "llm_timeout_seconds", 1.0)
+
+    class Hangs:
+        model_name = "hangs"
+
+        def invoke(self, _prompt):
+            time.sleep(30)
+
+    started = time.monotonic()
+    with pytest.raises(LLMError) as error:
+        invoke_llm("hi", llm=Hangs())
+    assert error.value.kind == TIMEOUT
+    assert time.monotonic() - started < 5

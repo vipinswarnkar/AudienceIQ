@@ -14,6 +14,8 @@ from app.schemas.analysis import ANALYSIS_PRESETS, LIMIT_MAXIMUMS
 from app.services.audience_analysis_service import _warm_embedding_model
 from app.services.llm_service import check_llm_connection
 
+# Show AudienceIQ's own progress and timing messages in the uvicorn terminal.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 

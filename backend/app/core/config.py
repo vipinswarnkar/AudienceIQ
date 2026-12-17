@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     llm_retry_backoff_seconds: float = 1.0
     # Total seconds the analysis may spend on optional AI naming/ideas. When it
     # runs out, the remaining parts use rule-based results so the job finishes.
-    intelligence_ai_budget_seconds: float = 150.0
+    intelligence_ai_budget_seconds: float = 90.0
     # Parallel AI calls during analysis (lower it if your provider rate limits).
     llm_max_concurrency: int = 3
 

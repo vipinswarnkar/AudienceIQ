@@ -20,6 +20,7 @@ person's psychological state.
 from __future__ import annotations
 
 import logging
+import time
 import re
 from collections import Counter
 from typing import Any
@@ -451,10 +452,14 @@ def analyze_audience_signals(
             "intents": _distribution([labels_by_id[i]["intents"] for i in ids], len(ids), "rule_based"),
         }
 
+    step = time.monotonic()
     eligible, vectors, vector_source = load_comment_vectors(dataset_id, processed_comments, use_vector_store)
+    logger.info("Loaded %s comment vectors from %s in %.1f s", len(eligible), vector_source, time.monotonic() - step)
     if vectors is None and eligible:
         warnings.append("Comment embeddings were unavailable; themes were grouped by rule-based labels instead.")
+    step = time.monotonic()
     themes, outliers = build_themes(eligible, vectors, labels_by_id)
+    logger.info("Grouped comments into %s themes in %.1f s", len(themes), time.monotonic() - step)
     subset = None
     if themes and use_llm:
         subset, annotate_warnings = annotate_themes(themes, channel_name, llm=llm)
