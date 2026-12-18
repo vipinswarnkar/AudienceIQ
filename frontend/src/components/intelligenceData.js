@@ -2,14 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { getInsights } from '../services/analysisApi.js'
 
-export const OPPORTUNITY_BASIS_LABELS = {
-  explicit_audience_demand: 'Explicit audience demand',
-  inferred_audience_interest: 'Inferred audience interest',
-  audience_preference: 'Audience preference',
-  content_continuation: 'Content continuation',
-  competitor_inspired: 'Competitor-inspired',
-  niche_based_creative_suggestion: 'Niche-based creative suggestion',
-}
+export { OPPORTUNITY_BASIS_LABELS } from './basisLabels.js'
 
 export function humanize(value) {
   if (value == null || value === '') return 'Unknown'
@@ -44,11 +37,16 @@ export function useInsights() {
     return () => controller.abort()
   }, [load])
 
+  if (mode === 'demo') {
+    return { insights: currentAnalysis, error: null, loading: false, reload: () => {} }
+  }
+
   const fallback = currentAnalysis ? {
     channel_dna: currentAnalysis.channel_dna || {},
     audience_signals: currentAnalysis.audience_signals || {},
     opportunities: currentAnalysis.opportunities || {},
     content_briefs: {},
+    collection: currentAnalysis.statistics?.collection || {},
   } : null
   return { insights: insights || fallback, error, loading, reload: () => load() }
 }

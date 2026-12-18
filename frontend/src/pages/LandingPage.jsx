@@ -1,171 +1,59 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, Code2, Layers, ScanSearch, Workflow, BrainCircuit,
-  BarChart3, MessageCircleQuestion, Search, Target, FileText,
+  ArrowRight, BarChart3, BrainCircuit, Check, Code2, Database, FileText, FolderGit2,
+  Languages, Layers, MessageCircleQuestion, PlayCircle, ScanSearch, Search, Sparkles, Target, Users,
 } from 'lucide-react'
 import GlassSurface from '../components/reactbits/GlassSurface.jsx'
 import SlicedWaves from '../components/reactbits/SlicedWaves.jsx'
 import StrokeText from '../components/reactbits/StrokeText.jsx'
 import StarBorder from '../components/reactbits/StarBorder.jsx'
 import VariableProximity from '../components/reactbits/VariableProximity.jsx'
+import SignaturePipeline from '../components/landing/SignaturePipeline.jsx'
+import DemoVideo from '../components/landing/DemoVideo.jsx'
+import { DEMO_ONLY, DEMO_VIDEO_POSTER, DEMO_VIDEO_URL, GITHUB_URL } from '../config/appMode.js'
 
-const cards = [
-  { number: '01', icon: ScanSearch, title: 'Problem Statement', subtitle: 'The challenge behind content creation.', detail: 'Content creators struggle to understand audience expectations hidden across thousands of comments. Manual research is time-consuming, competitor analysis is fragmented, and content decisions often rely on assumptions rather than real audience demand.' },
-  { number: '02', icon: Layers, title: 'Project Description', subtitle: 'Intelligence built for creators.', detail: 'AudienceIQ is an AI-powered audience intelligence platform that analyzes YouTube channels, competitor activity and audience conversations to transform unstructured feedback into meaningful content insights.' },
-  { number: '03', icon: Workflow, title: 'Our Solution', subtitle: 'From conversations to content decisions.', detail: 'AudienceIQ combines multilingual comment analysis, semantic intelligence, competitor research and retrieval-augmented generation to identify viewer demands, discover content gaps and recommend relevant video topics supported by audience evidence.' },
-  {
-    number: '04',
-    icon: Code2,
-    title: 'Technology Stack',
-    subtitle: 'Inside the intelligence engine.',
-    detail: 'AudienceIQ runs as one FastAPI service with SQLite and a local ChromaDB, plus a React frontend. No paid infrastructure; any OpenAI-compatible AI model works.',
-    technologies: [
-      { label: 'Frontend', value: 'React, Vite, Tailwind CSS, Recharts' },
-      { label: 'Backend', value: 'Python, FastAPI, Pydantic' },
-      { label: 'AI and retrieval', value: 'Any OpenAI-compatible model via LangChain, Sentence Transformers, ChromaDB RAG' },
-      { label: 'Data and analytics', value: 'YouTube Data API, SQLite, SQLAlchemy, scikit-learn clustering, multilingual emotion rules' },
-    ],
-  },
+const STAGES = [
+  { icon: Search, title: 'YouTube data collection', text: 'Your channel profile, recent uploads and their comments, collected in parallel through the YouTube Data API with a response cache.' },
+  { icon: Users, title: 'Competitor discovery', text: 'Similar channels found from your niche keywords and ranked by semantic similarity, so their audiences can be compared with yours.' },
+  { icon: Languages, title: 'Multilingual processing', text: 'English, Hindi and Hinglish comments cleaned, deduplicated and checked for spam and noise before analysis.' },
+  { icon: Database, title: 'Semantic embeddings', text: 'A multilingual sentence-transformer model embeds every usable comment and stores it in a local ChromaDB index.' },
+  { icon: BarChart3, title: 'Audience signal extraction', text: 'Comments labeled with emotions and intents, then clustered into themes that are named from representative comments.' },
+  { icon: Sparkles, title: 'Emotion-to-opportunity generation', text: 'Themes become video ideas, each labeled by its evidence: explicit demand, inferred interest, preference, continuation, competitor or niche.' },
+  { icon: MessageCircleQuestion, title: 'Multi-source RAG', text: 'Chat answers retrieve your comments, competitor comments, video metadata and Channel DNA, and cite what they used.' },
+  { icon: FileText, title: 'Content briefs', text: 'Titles, hook, structure, key scenes and a thumbnail concept, with the supporting comments attached. Refine in one line.' },
 ]
 
-const features = [
-  { icon: BrainCircuit, title: 'Channel DNA', text: 'Recurring topics, formats, series and which uploads beat your own median, with verified facts kept apart from guesses.' },
-  { icon: BarChart3, title: 'Audience Emotions', text: 'Nostalgia, curiosity, frustration, relatability and more, labeled on every comment in English, Hindi and Hinglish.' },
-  { icon: Search, title: 'Competitor Themes', text: 'See what competitor audiences talk about, what you share and where you can stand apart.' },
-  { icon: Target, title: 'Content Opportunities', text: 'Ideas built from audience themes, each labeled as explicit demand, inferred interest or creative suggestion.' },
-  { icon: FileText, title: 'Content Briefs', text: 'Titles, hook, structure and thumbnail concept with the supporting comments attached. Refine in one line.' },
-  { icon: MessageCircleQuestion, title: 'Audience AI Chat', text: 'Ask about your audience and get answers that cite real comments and videos.' },
+const COMPARISON = [
+  ['Real evidence', 'Every idea links to the actual comments behind it.', 'Works with whatever you paste in.'],
+  ['Automated research', 'Collects your comments and competitors\' comments for you.', 'You gather and paste the data yourself.'],
+  ['Emotional patterns', 'Labels every usable comment and groups them into themes.', 'Reads only what fits in the conversation.'],
+  ['Competitor intelligence', 'Keeps competitor audience signals separate from yours.', 'Depends on what you provide.'],
+  ['Traceable recommendations', 'Labels each idea as demand, inference or creative suggestion.', 'Usually does not separate evidence from ideas.'],
+  ['Channel-specific strategy', 'Uses your Channel DNA: topics, formats and what beats your own median.', 'Needs you to describe your channel each time.'],
+]
+
+const FULL_STACK = [
+  ['Frontend', 'React 19, Vite, Tailwind CSS, Recharts, React Router'],
+  ['Backend', 'Python, FastAPI, Pydantic, SQLAlchemy with SQLite'],
+  ['Data', 'YouTube Data API v3 with response caching'],
+  ['Retrieval', 'Sentence Transformers (multilingual MiniLM), ChromaDB'],
+  ['Analysis', 'scikit-learn clustering, multilingual emotion and intent rules'],
+  ['AI', 'Any OpenAI-compatible model through LangChain, with time limits and fallbacks'],
+]
+
+const DEMO_STACK = [
+  ['Build', 'The same React and Vite frontend, deployed as static files'],
+  ['Data', 'A bundled sample analysis with consistent, traceable evidence'],
+  ['Storage', 'Your browser\'s localStorage for chat and planner, with a reset'],
+  ['Chat', 'Local question matching to prerecorded answers, clearly labeled'],
+  ['Needs', 'No backend, no API keys, no AI model, no database'],
 ]
 
 export default function LandingPage() {
   const navigate = useNavigate()
   const proximityRef = useRef(null)
-  const [activeCard, setActiveCard] = useState(null)
-  const ActiveCardIcon = activeCard?.icon
-  const [panelPosition, setPanelPosition] = useState({ left: 0, top: 0, placement: 'right' })
-  const [panelReady, setPanelReady] = useState(false)
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches
-  )
-  const activeAnchorRef = useRef(null)
-  const floatingPanelRef = useRef(null)
-  const closeTimerRef = useRef(null)
-
-  const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })
-
-  const cancelClose = () => {
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-  }
-
-  const scheduleClose = () => {
-    cancelClose()
-    closeTimerRef.current = window.setTimeout(() => setActiveCard(null), 140)
-  }
-
-  const openCard = (card, anchor) => {
-    cancelClose()
-    activeAnchorRef.current = anchor
-    setPanelReady(isMobile)
-    setActiveCard(card)
-  }
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 860px)')
-    const handleChange = (event) => setIsMobile(event.matches)
-    media.addEventListener?.('change', handleChange)
-
-    const closeOnOutsidePointer = (event) => {
-      if (!activeCard) return
-      if (
-        activeAnchorRef.current?.contains(event.target) ||
-        floatingPanelRef.current?.contains(event.target)
-      ) return
-      setActiveCard(null)
-    }
-
-    document.addEventListener('pointerdown', closeOnOutsidePointer)
-    return () => {
-      cancelClose()
-      media.removeEventListener?.('change', handleChange)
-      document.removeEventListener('pointerdown', closeOnOutsidePointer)
-    }
-  }, [activeCard])
-
-  useEffect(() => {
-    const handleEscape = (event) => {
-      if (event.key === 'Escape') setActiveCard(null)
-    }
-    document.addEventListener('keydown', handleEscape)
-    return () => document.removeEventListener('keydown', handleEscape)
-  }, [])
-
-  useLayoutEffect(() => {
-    if (!activeCard || isMobile) return undefined
-
-    const positionPanel = () => {
-      const anchor = activeAnchorRef.current
-      const panel = floatingPanelRef.current
-      if (!anchor || !panel) return
-
-      const anchorRect = anchor.getBoundingClientRect()
-      const panelRect = panel.getBoundingClientRect()
-      const gap = 14
-      const viewportPad = 16
-      const width = panelRect.width
-      const height = panelRect.height
-      const viewportWidth = window.innerWidth
-      const viewportHeight = window.innerHeight
-
-      let left
-      let top
-      let placement = 'right'
-
-      if (anchorRect.right + gap + width <= viewportWidth - viewportPad) {
-        left = anchorRect.right + gap
-        placement = 'right'
-      } else if (anchorRect.left - gap - width >= viewportPad) {
-        left = anchorRect.left - gap - width
-        placement = 'left'
-      } else {
-        left = Math.min(
-          Math.max(viewportPad, anchorRect.left + (anchorRect.width - width) / 2),
-          viewportWidth - width - viewportPad,
-        )
-        placement = 'bottom'
-      }
-
-      top = anchorRect.top + (anchorRect.height - height) / 2
-
-      if (placement === 'bottom') {
-        if (anchorRect.bottom + gap + height <= viewportHeight - viewportPad) {
-          top = anchorRect.bottom + gap
-        } else if (anchorRect.top - gap - height >= viewportPad) {
-          top = anchorRect.top - gap - height
-          placement = 'top'
-        } else {
-          top = viewportPad
-        }
-      }
-
-      left = Math.min(Math.max(viewportPad, left), viewportWidth - width - viewportPad)
-      top = Math.min(Math.max(viewportPad, top), viewportHeight - height - viewportPad)
-      setPanelPosition({ left, top, placement })
-      setPanelReady(true)
-    }
-
-    positionPanel()
-    window.addEventListener('resize', positionPanel)
-    window.addEventListener('scroll', positionPanel, true)
-    return () => {
-      window.removeEventListener('resize', positionPanel)
-      window.removeEventListener('scroll', positionPanel, true)
-    }
-  }, [activeCard, isMobile])
+  const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   return (
     <div className="landing">
@@ -176,12 +64,12 @@ export default function LandingPage() {
             <span>AudienceIQ</span>
           </button>
           <div className="landing-links">
-            <button type="button" onClick={() => scrollTo('product')}>Product</button>
+            <button type="button" onClick={() => scrollTo('problem')}>Product</button>
             <button type="button" onClick={() => scrollTo('workflow')}>How It Works</button>
-            <button type="button" onClick={() => scrollTo('features')}>Features</button>
+            <button type="button" onClick={() => scrollTo('demo-video')}>Demo Video</button>
             <button type="button" onClick={() => scrollTo('technology')}>Technology</button>
           </div>
-          <button className="nav-launch" type="button" onClick={() => navigate('/app')}>Launch Dashboard <ArrowRight size={15} /></button>
+          <button className="nav-launch" type="button" onClick={() => navigate('/app/analyze')}>Explore Demo <ArrowRight size={15} /></button>
         </GlassSurface>
       </nav>
 
@@ -199,7 +87,7 @@ export default function LandingPage() {
         <div className="hero-overlay" />
         <div className="hero-inner">
           <div className="hero-copy">
-            <div className="hero-eyebrow"><span /> AI-POWERED CREATOR INTELLIGENCE</div>
+            <div className="hero-eyebrow"><span /> Audience intelligence for YouTube creators</div>
             <StrokeText
               text="AudienceIQ"
               strokeColor="#818CF8"
@@ -217,77 +105,81 @@ export default function LandingPage() {
               letterSpacing={-5}
               className="hero-stroke"
             />
-            <h2>Understand your audience.<br /><span>Create what matters.</span></h2>
+            <h1 className="hero-tagline">Turn Audience Emotions Into <span>Your Next Great Video.</span></h1>
             <p className="hero-description">
-              Convert audience feelings into content opportunities. AudienceIQ reads your comments and your competitors', finds what viewers feel and care about, and turns it into evidence-labeled video ideas and briefs.
+              Discover what your audience feels, understand what matters to them, and transform real audience signals into your next content opportunity.
             </p>
             <div className="hero-buttons">
-              <StarBorder as="button" type="button" onClick={() => navigate('/app')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
-                Launch Dashboard <ArrowRight size={16} />
+              <StarBorder as="button" type="button" onClick={() => navigate('/app/analyze')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
+                Explore Interactive Demo <ArrowRight size={16} />
               </StarBorder>
-              <button className="hero-secondary" type="button" onClick={() => scrollTo('workflow')}>How It Works</button>
+              <button className="hero-secondary" type="button" onClick={() => scrollTo('demo-video')}><PlayCircle size={16} /> Watch Product Demo</button>
+              <a className="hero-secondary" href={GITHUB_URL} target="_blank" rel="noreferrer"><FolderGit2 size={16} /> View GitHub Repository</a>
             </div>
-            <div className="capability-strip">
-              <span>Audience Intelligence</span><i /><span>Competitor Analysis</span><i /><span>Evidence-Backed AI</span>
-            </div>
+            <blockquote className="hero-philosophy">
+              Your audience is already telling you what matters. They just aren't always asking directly.
+            </blockquote>
           </div>
+          <GlassSurface borderRadius={18} borderWidth={0.08} blur={14} opacity={0.72} className="hero-pipeline-card">
+            <SignaturePipeline />
+          </GlassSurface>
+        </div>
+      </section>
 
-          <div className="hero-card-grid" id="product">
-            {cards.map((card) => {
-              const Icon = card.icon
-              const active = activeCard?.number === card.number
+      <section className="landing-section" id="problem">
+        <div className="landing-section-inner problem-solution">
+          <article className="story-card">
+            <span className="story-icon"><ScanSearch size={20} /></span>
+            <div className="section-kicker">The problem</div>
+            <h2>The best ideas hide in comments nobody has time to read.</h2>
+            <p>Creators get thousands of comments across their own videos and their competitors'. Most never say "please make a video on this". They share memories, laugh at a character, complain about a pressure or ask how something was made. Reading all of it by hand is slow, and decisions end up based on guesses.</p>
+          </article>
+          <article className="story-card">
+            <span className="story-icon"><Layers size={20} /></span>
+            <div className="section-kicker">The solution</div>
+            <h2>Read the feeling, find the interest, label the evidence.</h2>
+            <p>AudienceIQ collects comments from your channel and similar channels, labels the emotions and intents behind them, and groups them into themes. It turns those themes into video ideas and briefs, and labels every idea honestly: asked for, inferred from a feeling, or a creative suggestion.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="landing-section" id="workflow">
+        <div className="landing-section-inner">
+          <div className="section-kicker">How AudienceIQ works</div>
+          <h2 className="landing-section-title">Eight stages from comments to a content brief.</h2>
+          <div className="stage-grid">
+            {STAGES.map((stage, index) => {
+              const Icon = stage.icon
               return (
-                <GlassSurface
-                  key={card.number}
-                  borderRadius={16}
-                  borderWidth={0.08}
-                  blur={14}
-                  opacity={0.72}
-                  className={`hero-info-card ${active ? 'active' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="hero-info-button"
-                    onMouseEnter={(event) => openCard(card, event.currentTarget)}
-                    onMouseLeave={scheduleClose}
-                    onFocus={(event) => openCard(card, event.currentTarget)}
-                    onBlur={scheduleClose}
-                    onClick={(event) => {
-                      if (active) scheduleClose()
-                      else openCard(card, event.currentTarget)
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        if (active) scheduleClose()
-                        else openCard(card, event.currentTarget)
-                      }
-                    }}
-                    aria-haspopup="dialog"
-                    aria-expanded={active}
-                    aria-controls="hero-information-panel"
-                  >
-                    <span className="card-number">{card.number}</span>
-                    <Icon className="card-icon" size={21} />
-                    <div className="card-text">
-                      <h3>{card.title}</h3>
-                      <p className="card-subtitle">{card.subtitle}</p>
-                    </div>
-                    <ArrowRight className="card-arrow" size={17} />
-                  </button>
-                </GlassSurface>
+                <article className="stage-card" key={stage.title}>
+                  <div className="stage-card-head"><span>{String(index + 1).padStart(2, '0')}</span><Icon size={18} /></div>
+                  <h3>{stage.title}</h3>
+                  <p>{stage.text}</p>
+                </article>
               )
             })}
           </div>
         </div>
       </section>
 
-      <section className="landing-section" id="features">
+      <section className="landing-section" id="demo-video">
+        <div className="landing-section-inner video-section">
+          <div>
+            <div className="section-kicker">Product walkthrough</div>
+            <h2 className="landing-section-title">See AudienceIQ in Action</h2>
+            <p className="architecture-description">Watch how AudienceIQ goes from a channel link to audience emotions, evidence-labeled content opportunities and a ready-to-use content brief.</p>
+            <button type="button" className="hero-secondary" onClick={() => navigate('/app/analyze')}>Try the interactive demo <ArrowRight size={15} /></button>
+          </div>
+          <DemoVideo src={DEMO_VIDEO_URL} poster={DEMO_VIDEO_POSTER} />
+        </div>
+      </section>
+
+      <section className="landing-section" id="compare">
         <div className="landing-section-inner">
-          <div className="section-kicker">Core capabilities</div>
+          <div className="section-kicker">Why a dedicated tool</div>
           <div ref={proximityRef} className="variable-heading-wrap">
             <VariableProximity
-              label="Intelligence beyond analytics."
+              label="Evidence, not guesses."
               containerRef={proximityRef}
               radius={120}
               falloff="gaussian"
@@ -301,79 +193,47 @@ export default function LandingPage() {
               className="variable-heading"
             />
           </div>
-          <div className="feature-grid">
-            {features.map((feature) => {
-              const Icon = feature.icon
-              return (
-                <article className="feature-card" key={feature.title}>
-                  <span className="feature-icon"><Icon size={20} /></span>
-                  <h3>{feature.title}</h3>
-                  <p>{feature.text}</p>
-                </article>
-              )
-            })}
+          <div className="table-wrap comparison-wrap">
+            <table className="comparison-table">
+              <thead><tr><th scope="col">Capability</th><th scope="col">AudienceIQ</th><th scope="col">Pasting comments into a general chat assistant</th></tr></thead>
+              <tbody>
+                {COMPARISON.map(([label, ours, generic]) => (
+                  <tr key={label}><th scope="row">{label}</th><td><Check size={14} /> {ours}</td><td>{generic}</td></tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      </section>
-
-      <section className="landing-section" id="workflow">
-        <div className="landing-section-inner">
-          <div className="section-kicker">How AudienceIQ works</div>
-          <h2 className="landing-section-title">From audience signals to content strategy.</h2>
-          <div className="workflow">
-            {[
-              ['01', 'Paste Your Channel Link'],
-              ['02', 'Collect Your and Competitor Comments'],
-              ['03', 'Find Emotions and Themes'],
-              ['04', 'Get Evidence-Labeled Ideas'],
-              ['05', 'Generate and Refine Briefs'],
-            ].map(([number, title], index) => (
-              <div className="workflow-step" key={title}>
-                <span>{number}</span>
-                <div><ArrowRight size={17} /></div>
-                <h3>{title}</h3>
-                {index < 4 && <i />}
-              </div>
-            ))}
-          </div>
+          <p className="muted-note comparison-note">General assistants are useful for many things. The difference is the pipeline around the model: collection, labeling, clustering and evidence tracking.</p>
         </div>
       </section>
 
       <section className="landing-section" id="technology">
-        <div className="landing-section-inner architecture-layout">
-          <div>
-            <div className="section-kicker">Technology architecture</div>
-            <h2 className="landing-section-title">One intelligence pipeline.</h2>
-            <p className="architecture-description">Every stage listed here runs in the current version. Collected data is saved before the AI stages, so a failed AI step can be retried without downloading again.</p>
-          </div>
-          <div className="architecture">
-            {[
-              ['Channel and Competitor Discovery', 'live'],
-              ['Parallel Comment Collection with Cache', 'live'],
-              ['Multilingual Preprocessing', 'live'],
-              ['Embeddings and ChromaDB', 'live'],
-              ['Channel DNA', 'live'],
-              ['Emotion Labels and Theme Clustering', 'live'],
-              ['Content Opportunity Engine', 'live'],
-              ['Content Brief Generator', 'live'],
-              ['Retrieval-Augmented Chat', 'live'],
-            ].map(([label, status]) => (
-              <div className={`architecture-row ${status}`} key={label}>
-                <span>{label}</span><b>{status}</b>
-              </div>
-            ))}
+        <div className="landing-section-inner">
+          <div className="section-kicker">Technology</div>
+          <h2 className="landing-section-title">One codebase, two ways to run it.</h2>
+          <div className="tech-columns">
+            <article className="tech-card">
+              <div className="tech-card-head"><BrainCircuit size={18} /><h3>Full-stack application</h3></div>
+              <p>Runs locally with your own YouTube API key and any OpenAI-compatible model. No paid infrastructure.</p>
+              <dl>{FULL_STACK.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+            </article>
+            <article className="tech-card">
+              <div className="tech-card-head"><Code2 size={18} /><h3>Interactive demo (this site)</h3></div>
+              <p>The same frontend running on a bundled sample analysis, so anyone can explore it without setup.</p>
+              <dl>{DEMO_STACK.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+            </article>
           </div>
         </div>
       </section>
 
       <section className="landing-cta">
         <div>
-          <div className="section-kicker">Start with real audience evidence</div>
+          <div className="section-kicker">Try it now</div>
           <h2>Your next great video starts with your audience.</h2>
-          <p>See what viewers feel, what they ask for and what they have not asked for yet, with every idea labeled by the evidence behind it.</p>
+          <p>Explore a sample channel's emotions, themes, opportunities and briefs. {DEMO_ONLY ? 'The demo uses synthetic data and runs entirely in your browser.' : 'Switch to Live mode to analyze your own channel.'}</p>
         </div>
-        <StarBorder as="button" type="button" onClick={() => navigate('/app')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
-          Start Analyzing <ArrowRight size={16} />
+        <StarBorder as="button" type="button" onClick={() => navigate('/app/analyze')} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
+          Explore Interactive Demo <Target size={16} />
         </StarBorder>
       </section>
 
@@ -381,55 +241,9 @@ export default function LandingPage() {
         <button className="landing-brand" type="button" onClick={() => scrollTo('top')}>
           <span className="brand-mark"><span /><span /><span /></span><span>AudienceIQ</span>
         </button>
-        <span>Audience intelligence for better creator decisions.</span>
+        <span>Turn audience emotions into your next great video.</span>
+        <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="footer-link"><FolderGit2 size={14} /> Source on GitHub</a>
       </footer>
-
-      {activeCard && createPortal(
-        <>
-          {isMobile && (
-            <button
-              type="button"
-              className="hero-card-popover-backdrop"
-              aria-label="Close information panel"
-              onClick={() => setActiveCard(null)}
-            />
-          )}
-          <aside
-            ref={floatingPanelRef}
-            id="hero-information-panel"
-            role="dialog"
-            aria-modal={isMobile ? 'true' : undefined}
-            aria-label={`${activeCard.title} details`}
-            className={`hero-card-popover ${panelReady ? 'hero-card-popover-ready' : ''} ${isMobile ? 'hero-card-popover-mobile' : ''}`}
-            style={isMobile ? undefined : {
-              left: `${panelPosition.left}px`,
-              top: `${panelPosition.top}px`,
-              '--popover-placement': panelPosition.placement,
-            }}
-            onMouseEnter={cancelClose}
-            onMouseLeave={scheduleClose}
-          >
-            <div className="hero-card-popover-header">
-              <span className="hero-card-popover-number">{activeCard.number}</span>
-              {ActiveCardIcon && <ActiveCardIcon className="hero-card-popover-icon" size={20} aria-hidden="true" />}
-            </div>
-            <h3>{activeCard.title}</h3>
-            <div className="hero-card-popover-divider" />
-            <p className="hero-card-popover-detail">{activeCard.detail}</p>
-            {activeCard.technologies && (
-              <div className="hero-card-popover-tech">
-                {activeCard.technologies.map((item) => (
-                  <div key={item.label}>
-                    <span>{item.label}</span>
-                    <p>{item.value}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </aside>
-        </>,
-        document.body,
-      )}
     </div>
   )
 }
