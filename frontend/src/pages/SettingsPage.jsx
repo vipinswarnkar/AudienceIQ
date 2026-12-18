@@ -20,12 +20,18 @@ function formatSeconds(value) {
   return `${value} s`
 }
 
+let lastDemoReset = 0
+
 export default function SettingsPage() {
-  const { mode, setMode, backend, selectedChannel } = useWorkspace()
+  const { mode, setMode, backend, selectedChannel, demoOnly, resetDemo } = useWorkspace()
+  const isDemo = mode === 'demo'
+  // Reset remounts this page, so remember the confirmation outside component state.
+  const [resetDone] = useState(() => Date.now() - lastDemoReset < 4000)
   const [config, setConfig] = useState(null)
   const [configError, setConfigError] = useState(null)
   const [defaultPreset, setDefaultPreset] = useState(() => localStorage.getItem('audienceiq-default-preset') || 'standard')
   useEffect(() => {
+    if (isDemo) return undefined
     const controller = new AbortController()
     getPublicSettings(controller.signal).then((result) => {
       if (result.error?.cancelled) return
@@ -33,7 +39,7 @@ export default function SettingsPage() {
       else setConfig(result.data)
     })
     return () => controller.abort()
-  }, [backend.status])
+  }, [backend.status, isDemo])
   function chooseDefaultPreset(value) {
     setDefaultPreset(value)
     localStorage.setItem('audienceiq-default-preset', value)
@@ -44,25 +50,49 @@ export default function SettingsPage() {
     localStorage.setItem('audienceiq-reduced-motion', String(value))
     document.documentElement.dataset.reducedMotion = value ? 'true' : 'false'
   }
+  const [plannerCleared, setPlannerCleared] = useState(false)
   function clearPlanner() {
     localStorage.removeItem('audienceiq-planner')
+    setPlannerCleared(true)
+  }
+  function runReset() {
+    lastDemoReset = Date.now()
+    resetDemo()
   }
 
   return (
     <div className="page-stack">
       <SectionHeading eyebrow="Workspace configuration" title="Settings" />
       <div className="settings-grid">
+        {isDemo && (
+          <article className="panel">
+            <SectionHeading eyebrow="Interactive demo" title="Reset demo" />
+            <p>Clears the chat history, planner and anything else the demo saved in this browser, and returns every page to its starting state. The sample dataset itself never changes.</p>
+            <button className="danger-button" type="button" onClick={runReset}>Reset demo</button>
+            {resetDone && <p className="muted-note" role="status">Demo reset. Saved chat and planner entries were cleared.</p>}
+          </article>
+        )}
         <article className="panel">
           <SectionHeading eyebrow="Connection" title="Backend" />
-          <dl className="settings-list">
-            <div><dt>API base URL</dt><dd>{API_BASE_URL}</dd></div>
-            <div><dt>Health status</dt><dd><span className={`status-pill ${backend.status}`}>{backend.status}</span></dd></div>
-            <div><dt>Current channel</dt><dd>{selectedChannel?.channel_name || 'No channel selected'}</dd></div>
-          </dl>
+          {isDemo ? (
+            <dl className="settings-list">
+              <div><dt>Backend</dt><dd>Not used. The demo runs entirely in your browser.</dd></div>
+              <div><dt>API keys</dt><dd>None needed</dd></div>
+              <div><dt>Current channel</dt><dd>{selectedChannel?.channel_name || 'No channel selected'}</dd></div>
+            </dl>
+          ) : (
+            <dl className="settings-list">
+              <div><dt>API base URL</dt><dd>{API_BASE_URL}</dd></div>
+              <div><dt>Health status</dt><dd><span className={`status-pill ${backend.status}`}>{backend.status}</span></dd></div>
+              <div><dt>Current channel</dt><dd>{selectedChannel?.channel_name || 'No channel selected'}</dd></div>
+            </dl>
+          )}
         </article>
         <article className="panel">
-          <SectionHeading eyebrow="Workspace mode" title="Demo and Live" />
-          <div className="settings-toggle-row"><div><b>Application mode</b><p>Switch between synthetic demo evidence and actual backend data.</p></div><button type="button" className={`mode-toggle ${mode}`} onClick={() => setMode(mode === 'demo' ? 'live' : 'demo')}>{mode}</button></div>
+          <SectionHeading eyebrow="Workspace" title={demoOnly ? 'Display' : 'Demo and Live'} />
+          {demoOnly
+            ? <div className="settings-toggle-row"><div><b>Interactive demo build</b><p>This deployment only contains the demo. Run the full-stack app locally with VITE_APP_MODE=live for live analysis.</p></div></div>
+            : <div className="settings-toggle-row"><div><b>Application mode</b><p>Switch between the sample demo and your live backend.</p></div><button type="button" className={`mode-toggle ${mode}`} onClick={() => setMode(mode === 'demo' ? 'live' : 'demo')}>{mode}</button></div>}
           <div className="settings-toggle-row"><div><b>Reduced motion</b><p>Reduce interface and React Bits animation movement.</p></div><input type="checkbox" checked={reduced} onChange={(event) => toggleReduced(event.target.checked)} /></div>
         </article>
         <article className="panel settings-wide">
@@ -89,10 +119,11 @@ export default function SettingsPage() {
                 </tbody>
               </table>
             </div>
-          ) : <p className="muted-note">{configError ? `Could not load settings: ${configError}` : 'Loading backend settings…'}</p>}
+          ) : <p className="muted-note">{isDemo ? 'Collection presets come from the backend and are not part of the interactive demo.' : configError ? `Could not load settings: ${configError}` : 'Loading backend settings…'}</p>}
         </article>
         <article className="panel">
           <SectionHeading eyebrow="Backend configuration" title="Collection speed" />
+          {isDemo && <p className="muted-note">Backend configuration is not part of the interactive demo.</p>}
           {config && (
             <dl className="settings-list">
               <div><dt>Parallel YouTube requests</dt><dd>{config.collection.youtube_max_workers}</dd></div>
@@ -106,6 +137,7 @@ export default function SettingsPage() {
         </article>
         <article className="panel">
           <SectionHeading eyebrow="Backend configuration" title="AI and themes" />
+          {isDemo && <p className="muted-note">No AI model is used in the interactive demo.</p>}
           {config && (
             <dl className="settings-list">
               <div><dt>AI model</dt><dd>{config.ai.model || 'Not configured'}</dd></div>
@@ -117,11 +149,14 @@ export default function SettingsPage() {
           )}
           <small className="muted-note">API keys are never shown here.</small>
         </article>
-        <article className="panel">
-          <SectionHeading eyebrow="Local data" title="Planner storage" />
-          <p>Planner entries are stored only in this browser using localStorage.</p>
-          <button className="danger-button" type="button" onClick={clearPlanner}>Clear local planner data</button>
-        </article>
+        {!isDemo && (
+          <article className="panel">
+            <SectionHeading eyebrow="Local data" title="Planner storage" />
+            <p>Planner entries are stored only in this browser using localStorage.</p>
+            <button className="danger-button" type="button" onClick={clearPlanner}>Clear local planner data</button>
+            {plannerCleared && <p className="muted-note" role="status">Planner data cleared.</p>}
+          </article>
+        )}
       </div>
     </div>
   )

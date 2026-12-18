@@ -41,6 +41,16 @@ jobs:
       - name: Frontend lint
         working-directory: frontend
         run: npm run lint
-      - name: Frontend build
+      - name: Validate interactive demo dataset
+        working-directory: frontend
+        run: npm run demo:validate
+      - name: Frontend build (interactive demo, as deployed)
         working-directory: frontend
         run: npm run build
+        env:
+          VITE_APP_MODE: demo
+      - name: Frontend build (live mode)
+        working-directory: frontend
+        run: npm run build
+        env:
+          VITE_APP_MODE: live

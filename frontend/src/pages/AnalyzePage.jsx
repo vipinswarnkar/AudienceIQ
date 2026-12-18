@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { CheckCircle2, Search, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { CheckCircle2, Search, SkipForward, SlidersHorizontal } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 import { validateChannel } from '../services/channelApi.js'
 import {
@@ -11,7 +12,6 @@ import StarBorder from '../components/reactbits/StarBorder.jsx'
 import FaultyTerminal from '../components/reactbits/FaultyTerminal.jsx'
 import { SectionHeading } from '../components/ui.jsx'
 import CollectionCoverage from '../components/CollectionCoverage.jsx'
-import { demoNiche } from '../data/demo/workspace.js'
 
 const STAGE_LABELS = {
   queued: 'Queued',
@@ -38,7 +38,7 @@ const PRESET_LIMITS = {
 }
 
 export default function AnalyzePage() {
-  const { mode, selectedChannel, competitors, statistics, currentAnalysis, setLoading, setError, error, openLiveAnalysis } = useWorkspace()
+  const { mode, statistics, currentAnalysis, setLoading, setError, error, openLiveAnalysis } = useWorkspace()
   const [input, setInput] = useState('')
   const [initialPreset] = useState(() => {
     const saved = localStorage.getItem('audienceiq-default-preset')
@@ -166,61 +166,7 @@ export default function AnalyzePage() {
     pollAnalysis(failedJob.analysisId)
   }
 
-  if (mode === 'demo') {
-    const channel = selectedChannel
-    return (
-      <div className="page-stack">
-        <SectionHeading eyebrow="Synthetic analysis workflow" title="Channel onboarding" description="This complete workflow uses the fictional demo workspace." />
-        <div className="onboarding-grid">
-          <article className="panel">
-            <div className="step-header"><span>01</span><div><h3>Connect channel</h3><p>Channel profile and detected niche</p></div></div>
-            <div className="channel-profile">
-              <div className="channel-avatar">{channel?.channel_name?.charAt(0) || 'A'}</div>
-              <div>
-                <h3>{channel?.channel_name}</h3>
-                <p>Synthetic channel</p>
-              </div>
-            </div>
-            <dl className="profile-details">
-              <div><dt>Subscribers</dt><dd>{channel?.subscriber_count?.toLocaleString()}</dd></div>
-              <div><dt>Total views</dt><dd>{channel?.view_count?.toLocaleString()}</dd></div>
-              <div><dt>Total videos</dt><dd>{channel?.video_count?.toLocaleString()}</dd></div>
-              <div><dt>Primary niche</dt><dd>{demoNiche.primary_niche}</dd></div>
-              <div><dt>Language</dt><dd>{demoNiche.language}</dd></div>
-            </dl>
-            <div className="tag-list">{demoNiche.search_keywords.map((tag) => <span key={tag}>{tag}</span>)}</div>
-          </article>
-          <article className="panel">
-            <div className="step-header"><span>02</span><div><h3>Competitor discovery</h3><p>Automatic ranking reflected from Phase 4</p></div></div>
-            <div className="compact-competitor-list">
-              {competitors.map((competitor) => (
-                <div className="compact-competitor" key={competitor.channel_id}>
-                  <div className="channel-avatar small">{competitor.channel_name.charAt(0)}</div>
-                  <div><h4>{competitor.channel_name}</h4><p>{competitor.matched_keywords.join(' · ')}</p></div>
-                  <b>{competitor.similarity_score.toFixed(2)}</b>
-                </div>
-              ))}
-            </div>
-          </article>
-        </div>
-        <article className="panel start-analysis">
-          <div className="step-header"><span>03</span><div><h3>Analysis summary</h3><p>Demo workspace settings</p></div></div>
-          <div className="analysis-summary">
-            <span>5 own videos</span><span>2 competitors</span><span>3 competitor videos each</span><span>50 comments per video</span>
-          </div>
-          <StarBorder as="button" type="button" onClick={() => setProcessing(true)} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary">
-            Start synthetic analysis
-          </StarBorder>
-          {processing && (
-            <div className="processing-panel">
-              <div className="processing-terminal"><FaultyTerminal tint="#818CF8" scanlineIntensity={0.22} glitchAmount={0.35} flickerAmount={0.15} brightness={0.7} mouseReact={false} pageLoadAnimation={false} className="contained-terminal" /></div>
-              <div><h3>Demo analysis complete</h3><p>The synthetic workflow is ready. No live request was sent.</p><button className="secondary-button" type="button" onClick={() => setProcessing(false)}>Clear processing state</button></div>
-            </div>
-          )}
-        </article>
-      </div>
-    )
-  }
+  if (mode === 'demo') return <DemoAnalyze />
 
   return (
     <div className="page-stack">
@@ -295,6 +241,100 @@ export default function AnalyzePage() {
               })}
             </ol>
             <p>{progress.percent}% · Real YouTube collection and indexing are running. Collected data is saved before the AI stages, so a model failure can be retried.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const SIM_STEP_MS = 850
+
+function demoSteps(analysis) {
+  const stats = analysis?.statistics || {}
+  const signals = analysis?.audience_signals || {}
+  const removed = (stats.noise_comments || 0) + (stats.spam_comments || 0)
+  return [
+    ['YouTube data collection', `Channel profile and ${stats.own_videos_analyzed ?? analysis?.recent_videos?.length ?? 0} recent uploads`],
+    ['Competitor discovery', `${stats.competitor_count ?? 0} similar channels in the niche`],
+    ['Comment collection', `${stats.total_collected_comments ?? 0} comments from ${stats.videos_analyzed ?? 0} videos`],
+    ['Multilingual processing', `English, Hindi and Hinglish cleaned; ${removed} noise or spam removed`],
+    ['Semantic embeddings', `${signals.clustered_comment_count ?? 0} comments grouped into ${signals.theme_count ?? 0} themes`],
+    ['Audience signal extraction', 'Emotions, intents and underlying interests labeled'],
+    ['Emotion-to-opportunity generation', `${analysis?.opportunities?.opportunities?.length ?? 0} ideas, each labeled by its evidence`],
+    ['Content briefs and chat', 'Briefs and answers prepared for the workspace'],
+  ]
+}
+
+function DemoAnalyze() {
+  const navigate = useNavigate()
+  const { currentAnalysis, competitors } = useWorkspace()
+  const [step, setStep] = useState(-1)
+  const timer = useRef(null)
+  const steps = demoSteps(currentAnalysis)
+  const running = step >= 0 && step < steps.length
+  const done = step >= steps.length
+  const channel = currentAnalysis?.channel
+  const synthetic = currentAnalysis?.dataset_info?.kind !== 'recorded'
+
+  useEffect(() => {
+    if (!running) return undefined
+    timer.current = setTimeout(() => setStep((value) => value + 1), SIM_STEP_MS)
+    return () => clearTimeout(timer.current)
+  }, [running, step])
+
+  useEffect(() => {
+    if (!done) return undefined
+    const leave = setTimeout(() => navigate('/app'), 900)
+    return () => clearTimeout(leave)
+  }, [done, navigate])
+
+  const percent = done ? 100 : step < 0 ? 0 : Math.round((step / steps.length) * 100)
+
+  return (
+    <div className="page-stack">
+      <SectionHeading
+        eyebrow="Simulated analysis · no data is being collected"
+        title="Analyze a channel"
+        description="The interactive demo replays a saved sample analysis to show what the full app does. It cannot analyze other channels: run the full-stack app with your own YouTube API key for that."
+      />
+      <article className="panel onboarding-live">
+        <label htmlFor="demo-channel-input">Sample channel</label>
+        <div className="input-action">
+          <Search size={17} />
+          <input id="demo-channel-input" value={`${channel?.channel_name || 'Sample channel'}${synthetic ? ' (fictional)' : ''}`} readOnly aria-readonly="true" />
+          <StarBorder as="button" type="button" onClick={() => setStep(0)} color="#818CF8" trailColor="#38BDF8" theme="dark" className="hero-primary" disabled={running}>
+            {running ? 'Running simulation…' : done ? 'Opening workspace…' : 'Run sample analysis'}
+          </StarBorder>
+        </div>
+        <p className="muted-note demo-channel-description">{channel?.description}</p>
+        {competitors.length > 0 && (
+          <div className="tag-list">{competitors.map((c) => <span key={c.channel_id}>{c.channel_name}</span>)}</div>
+        )}
+        <div className="demo-analyze-actions">
+          <button type="button" className="secondary-button" onClick={() => { clearTimeout(timer.current); navigate('/app') }}>
+            <SkipForward size={15} /> Skip to dashboard
+          </button>
+          <small className="muted-note">Takes about {Math.round((steps.length * SIM_STEP_MS) / 1000)} seconds.</small>
+        </div>
+      </article>
+      {step >= 0 && (
+        <div className="processing-panel">
+          <div className="processing-terminal"><FaultyTerminal tint="#818CF8" scanlineIntensity={0.22} glitchAmount={0.35} flickerAmount={0.15} brightness={0.7} mouseReact={false} pageLoadAnimation={false} className="contained-terminal" /></div>
+          <div>
+            <span className="simulation-label">Simulation</span>
+            <h3>{done ? 'Sample analysis ready' : steps[step]?.[0]}</h3>
+            <div className="progress-track" role="progressbar" aria-label="Simulated analysis progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+              <div className="progress-fill" style={{ width: `${percent}%` }} />
+            </div>
+            <ol className="stage-list detailed">
+              {steps.map(([label, detail], index) => (
+                <li key={label} className={index < step ? 'done' : index === step ? 'active' : 'pending'}>
+                  <b>{label}</b> <small>{detail}</small>
+                </li>
+              ))}
+            </ol>
+            <p>{done ? 'Opening the workspace.' : 'Replaying saved results. No YouTube, AI or backend request is made.'}</p>
           </div>
         </div>
       )}

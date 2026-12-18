@@ -7,7 +7,6 @@ const OverviewPage = lazy(() => import('./pages/OverviewPage.jsx'))
 const AnalyzePage = lazy(() => import('./pages/AnalyzePage.jsx'))
 const CompetitorsPage = lazy(() => import('./pages/CompetitorsPage.jsx'))
 const AudienceInsightsPage = lazy(() => import('./pages/AudienceInsightsPage.jsx'))
-const ContentGapsPage = lazy(() => import('./pages/ContentGapsPage.jsx'))
 const OpportunitiesPage = lazy(() => import('./pages/OpportunitiesPage.jsx'))
 const ChatPage = lazy(() => import('./pages/ChatPage.jsx'))
 const CommentExplorerPage = lazy(() => import('./pages/CommentExplorerPage.jsx'))
@@ -30,7 +29,8 @@ export default function App() {
         <Route path="analyze" element={<Suspense fallback={<RouteFallback />}><AnalyzePage /></Suspense>} />
         <Route path="competitors" element={<Suspense fallback={<RouteFallback />}><CompetitorsPage /></Suspense>} />
         <Route path="audience" element={<Suspense fallback={<RouteFallback />}><AudienceInsightsPage /></Suspense>} />
-        <Route path="gaps" element={<Suspense fallback={<RouteFallback />}><ContentGapsPage /></Suspense>} />
+        {/* Content gaps became evidence-labeled content opportunities. */}
+        <Route path="gaps" element={<Navigate to="/app/opportunities" replace />} />
         <Route path="opportunities" element={<Suspense fallback={<RouteFallback />}><OpportunitiesPage /></Suspense>} />
         <Route path="chat" element={<Suspense fallback={<RouteFallback />}><ChatPage /></Suspense>} />
         <Route path="comments" element={<Suspense fallback={<RouteFallback />}><CommentExplorerPage /></Suspense>} />

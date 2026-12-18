@@ -5,12 +5,29 @@ import {
   getAnalysisStatistics,
   listAnalyses,
 } from '../services/analysisApi.js'
-import { demoWorkspace } from '../data/demo/workspace.js'
+import { demoAnalysis } from '../demo/demoAnalysis.js'
+import { DEMO_ONLY, DEMO_STORAGE_PREFIX } from '../config/appMode.js'
+import { setRequestMode } from '../services/apiClient.js'
+
+const demoWorkspace = {
+  ...demoAnalysis,
+  comments: demoAnalysis.processed_comments,
+}
+
+function initialMode() {
+  if (DEMO_ONLY) return 'demo'
+  return localStorage.getItem('audienceiq-mode') || 'demo'
+}
 
 const WorkspaceContext = createContext(null)
 
 export function WorkspaceProvider({ children }) {
-  const [mode, setModeState] = useState(() => localStorage.getItem('audienceiq-mode') || 'demo')
+  const [mode, setModeState] = useState(() => {
+    const value = initialMode()
+    setRequestMode(value)
+    return value
+  })
+  const [demoVersion, setDemoVersion] = useState(0)
   const [selectedChannel, setSelectedChannel] = useState(() => mode === 'demo' ? demoWorkspace.channel : null)
   const [currentAnalysis, setCurrentAnalysis] = useState(() => mode === 'demo' ? demoWorkspace : null)
   const [processedComments, setProcessedComments] = useState(() => mode === 'demo' ? demoWorkspace.comments : [])
@@ -20,13 +37,15 @@ export function WorkspaceProvider({ children }) {
   const [datasetId, setDatasetId] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [backend, setBackend] = useState({ status: 'checking', data: null })
+  const [backend, setBackend] = useState(() => (mode === 'demo'
+    ? { status: 'not_used', data: null }
+    : { status: 'checking', data: null }))
   const [history, setHistory] = useState(() => {
     try { return JSON.parse(localStorage.getItem('audienceiq-history') || '[]') } catch { return [] }
   })
 
   useEffect(() => {
-    localStorage.setItem('audienceiq-mode', mode)
+    if (!DEMO_ONLY) localStorage.setItem('audienceiq-mode', mode)
   }, [mode])
 
   useEffect(() => {
@@ -34,18 +53,24 @@ export function WorkspaceProvider({ children }) {
     document.documentElement.dataset.reducedMotion = reduced ? 'true' : 'false'
   }, [])
 
+  // The demo never contacts the backend, so only check health in live mode.
   useEffect(() => {
+    if (mode !== 'live') return undefined
     const controller = new AbortController()
     checkHealth(controller.signal).then((result) => {
+      if (result.error?.cancelled) return
       setBackend(result.error
         ? { status: 'offline', data: null, error: result.error.message }
         : { status: 'online', data: result.data })
     })
     return () => controller.abort()
-  }, [])
+  }, [mode])
 
   const setMode = useCallback((nextMode) => {
+    if (DEMO_ONLY && nextMode !== 'demo') return
+    setRequestMode(nextMode)
     setModeState(nextMode)
+    setBackend(nextMode === 'demo' ? { status: 'not_used', data: null } : { status: 'checking', data: null })
     setError(null)
     if (nextMode === 'demo') {
       setSelectedChannel(demoWorkspace.channel)
@@ -136,13 +161,23 @@ export function WorkspaceProvider({ children }) {
     })
   }
 
+  // Clears everything the demo saved in this browser and remounts the pages.
+  const resetDemo = useCallback(() => {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(DEMO_STORAGE_PREFIX))
+      .forEach((key) => localStorage.removeItem(key))
+    setDemoVersion((value) => value + 1)
+  }, [])
+
   const value = useMemo(() => ({
-    mode, setMode, selectedChannel, setSelectedChannel, currentAnalysis, setCurrentAnalysis,
+    mode, setMode, demoOnly: DEMO_ONLY, demoVersion, resetDemo, selectedChannel, setSelectedChannel, currentAnalysis, setCurrentAnalysis,
     competitors, setCompetitors, processedComments, setProcessedComments, statistics, setStatistics,
     analysisId, datasetId, loadLiveHistory, openLiveAnalysis,
     loading, setLoading, error, setError, backend, history, applyLiveAnalysis,
   }), [
     mode,
+    demoVersion,
+    resetDemo,
     selectedChannel,
     currentAnalysis,
     competitors,

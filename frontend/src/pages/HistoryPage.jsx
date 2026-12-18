@@ -5,7 +5,7 @@ import { SectionHeading, EmptyState } from '../components/ui.jsx'
 import { useEffect } from 'react'
 
 export default function HistoryPage() {
-  const { mode, history, loadLiveHistory, openLiveAnalysis } = useWorkspace()
+  const { mode, history, loadLiveHistory, openLiveAnalysis, currentAnalysis, statistics } = useWorkspace()
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -15,12 +15,12 @@ export default function HistoryPage() {
   if (mode === 'demo') {
     return (
       <div className="page-stack">
-        <SectionHeading eyebrow="Synthetic workspace" title="Analysis History" description="Demo history is illustrative and does not represent real previous API runs." />
+        <SectionHeading eyebrow="Interactive demo" title="Analysis History" description="The demo contains one sample analysis. In the full app, every analysis is saved and can be reopened or retried here." />
         <div className="history-list">
           <article className="history-card">
-            <div><span>Synthetic</span><h3>The Build Journal</h3><p>December 12, 2026</p></div>
-            <dl><div><dt>Competitors</dt><dd>2</dd></div><div><dt>Comments</dt><dd>264</dd></div><div><dt>Status</dt><dd>Completed</dd></div></dl>
-            <button type="button" onClick={() => navigate('/app')}><ExternalLink size={15} /> Open demo</button>
+            <div><span>{currentAnalysis?.dataset_info?.label || 'Sample'}</span><h3>{currentAnalysis?.channel?.channel_name}</h3><p>{currentAnalysis?.dataset_info?.analyzed_at ? new Date(currentAnalysis.dataset_info.analyzed_at).toLocaleDateString() : 'Date unavailable'}</p></div>
+            <dl><div><dt>Competitors</dt><dd>{statistics?.competitor_count ?? 0}</dd></div><div><dt>Comments</dt><dd>{statistics?.total_collected_comments ?? 0}</dd></div><div><dt>Status</dt><dd>Completed</dd></div></dl>
+            <button type="button" onClick={() => navigate('/app')}><ExternalLink size={15} /> Open</button>
           </article>
         </div>
       </div>

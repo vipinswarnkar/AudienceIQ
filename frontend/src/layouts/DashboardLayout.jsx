@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Activity, BarChart3, ChevronLeft, ChevronRight, CircleUserRound, Clock3,
   FileText, LayoutDashboard, Menu, MessageCircleQuestion, Plus, Search,
-  Settings, SlidersHorizontal, Sparkles, Target, Users, X,
+  Settings, SlidersHorizontal, Sparkles, Users, X,
 } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext.jsx'
 
@@ -14,7 +14,6 @@ const groups = [
     { label: 'Audience Insights', to: '/app/audience', icon: BarChart3 },
   ]},
   { label: 'Strategy', items: [
-    { label: 'Content Gaps', to: '/app/gaps', icon: Target },
     { label: 'Content Opportunities', to: '/app/opportunities', icon: Sparkles },
     { label: 'Audience AI Chat', to: '/app/chat', icon: MessageCircleQuestion },
   ]},
@@ -34,7 +33,6 @@ const titles = {
   '/app/analyze': 'Channel Analysis',
   '/app/competitors': 'Competitor Intelligence',
   '/app/audience': 'Audience Insights',
-  '/app/gaps': 'Content Gap Analysis',
   '/app/opportunities': 'Content Opportunities',
   '/app/chat': 'Audience AI Chat',
   '/app/comments': 'Comment Explorer',
@@ -49,7 +47,8 @@ export default function DashboardLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
-  const { mode, setMode, selectedChannel, backend } = useWorkspace()
+  const { mode, setMode, selectedChannel, backend, demoOnly, demoVersion, currentAnalysis } = useWorkspace()
+  const synthetic = mode === 'demo' && currentAnalysis?.dataset_info?.kind !== 'recorded'
 
   useEffect(() => setDrawerOpen(false), [location.pathname])
 
@@ -63,20 +62,7 @@ export default function DashboardLayout() {
         </button>
       </div>
       <nav className="sidebar-nav" aria-label="Dashboard navigation">
-        {(mode === 'demo'
-          ? groups
-          : groups.map((group) => ({
-              ...group,
-              items: group.items.filter((item) =>
-                ![
-                  '/app/gaps',
-                  '/app/opportunities',
-                  '/app/studio',
-                  '/app/planner',
-                ].includes(item.to)
-              ),
-            })).filter((group) => group.items.length > 0)
-        ).map((group) => (
+        {groups.map((group) => (
           <div className="nav-group" key={group.label}>
             {!collapsed && <div className="nav-label">{group.label}</div>}
             {group.items.map((item) => {
@@ -126,16 +112,23 @@ export default function DashboardLayout() {
               <CircleUserRound size={16} />
               <span>{selectedChannel?.channel_name || 'No channel selected'}</span>
             </div>
-            <div className={`backend-status ${backend.status}`} title={backend.error || 'Backend status'}>
-              <span /> {backend.status === 'checking' ? 'Checking' : backend.status === 'online' ? 'Backend online' : 'Backend offline'}
-            </div>
-            <button
-              className={`mode-toggle ${mode}`}
-              type="button"
-              onClick={() => setMode(mode === 'demo' ? 'live' : 'demo')}
-            >
-              {mode === 'demo' ? 'Demo' : 'Live'}
-            </button>
+            {mode === 'live' && (
+              <div className={`backend-status ${backend.status}`} title={backend.error || 'Backend status'}>
+                <span /> {backend.status === 'checking' ? 'Checking' : backend.status === 'online' ? 'Backend online' : 'Backend offline'}
+              </div>
+            )}
+            {demoOnly
+              ? <span className="demo-badge" title="Frontend-only demo with a bundled sample dataset">Interactive Demo</span>
+              : (
+                <button
+                  className={`mode-toggle ${mode}`}
+                  type="button"
+                  onClick={() => setMode(mode === 'demo' ? 'live' : 'demo')}
+                  title="Switch between the sample demo and your live backend"
+                >
+                  {mode === 'demo' ? 'Demo' : 'Live'}
+                </button>
+              )}
             <button className="icon-action" type="button" onClick={() => navigate('/app/analyze')}><Plus size={17} /><span>New analysis</span></button>
             <button className="avatar" type="button" title="Workspace settings" onClick={() => navigate('/app/settings')}>
               <SlidersHorizontal size={17} />
@@ -143,13 +136,15 @@ export default function DashboardLayout() {
           </div>
         </header>
         {mode === 'demo' && (
-          <div className="demo-banner">
+          <div className="demo-banner" role="note">
             <span className="demo-dot" />
-            Demo workspace
-            <span>All channel and comment evidence is synthetic</span>
+            {synthetic ? 'Interactive demo with a synthetic sample channel' : 'Interactive demo with a recorded analysis'}
+            <span>{synthetic
+              ? 'Channels, comments and numbers are illustrative, not real YouTube research. No backend or AI is called.'
+              : 'Recorded earlier with the full app and replayed in the browser. No backend or AI is called.'}</span>
           </div>
         )}
-        <div className="page-content"><Outlet /></div>
+        <div className="page-content" key={mode === 'demo' ? `demo-${demoVersion}` : 'live'}><Outlet /></div>
       </main>
     </div>
   )
